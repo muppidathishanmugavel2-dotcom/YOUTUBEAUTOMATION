@@ -1,0 +1,5 @@
+client_secret*.json
+youtube_token.json
+*service*account*.json
+.env
+*.mp4

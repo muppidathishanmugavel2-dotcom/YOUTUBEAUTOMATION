@@ -1,0 +1,9 @@
+dry_run: true              # true = make watermark + text only, upload nothing
+videos_per_run: 1          # posts per day = this x runs in upload.yml
+platforms: [youtube, instagram]
+youtube_privacy: private   # change to public after the API audit
+made_for_kids: false       # set true if your videos are made for children
+languages: [hi, ta, es, pt, ar, id, fr]
+gemini_model: gemini-flash-latest
+logo_path: logo/logo.png
+logo_width: 0.18           # fraction of video width
