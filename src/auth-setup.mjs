@@ -39,7 +39,7 @@ server.listen(callbackPort, '127.0.0.1', () => {
   console.log('\nOpen this URL to authorize YouTube + Google Drive access:\n');
   console.log(authUrl);
   console.log('\nWaiting on', redirectUri);
-  execFile('cmd.exe', ['/c', 'start', '', authUrl], () => {});
+  execFile('powershell.exe', ['-NoProfile', '-Command', `Start-Process '${authUrl}'`], () => {});
 
   server.on('request', async (req, res) => {
     try {
