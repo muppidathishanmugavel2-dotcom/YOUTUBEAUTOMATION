@@ -1,0 +1,232 @@
+import fs from 'node:fs';
+import { Readable } from 'node:stream';
+import { google } from 'googleapis';
+
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+const VIDEO_EXT_RE = /\.(mp4|mov|mkv|webm|avi)$/i;
+const QUEUE_FOLDER_NAME = 'YouTube Shorts Queue';
+const UPLOADED_FOLDER_NAME = 'YouTube Shorts Uploaded';
+const HISTORY_FILE_NAME = 'upload-history.json';
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+export function getDriveClient(auth) {
+  return google.drive({ version: 'v3', auth });
+}
+
+async function listFolderChildren(drive, folderId) {
+  const items = [];
+  let pageToken;
+  do {
+    const res = await drive.files.list({
+      q: `'${folderId}' in parents and trashed = false`,
+      fields: 'nextPageToken, files(id, name, mimeType, size, parents, createdTime)',
+      pageSize: 1000,
+      pageToken,
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
+    });
+    if (res.data.files) {
+      items.push(...res.data.files);
+    }
+    pageToken = res.data.nextPageToken;
+  } while (pageToken);
+  return items;
+}
+
+export async function findOrCreateRootFolder(drive, name, explicitId = null) {
+  if (explicitId) {
+    return explicitId;
+  }
+  const res = await drive.files.list({
+    q: `name = '${name.replace(/'/g, "\\'")}' and mimeType = '${FOLDER_MIME}' and 'root' in parents and trashed = false`,
+    fields: 'files(id, name)',
+    pageSize: 10,
+  });
+  if (res.data.files && res.data.files.length > 0) {
+    return res.data.files[0].id;
+  }
+  const created = await drive.files.create({
+    requestBody: { name, mimeType: FOLDER_MIME },
+    fields: 'id',
+  });
+  return created.data.id;
+}
+
+export async function ensureSubfolder(drive, parentId, name, cache = new Map()) {
+  const key = `${parentId}/${name}`;
+  if (cache.has(key)) return cache.get(key);
+  const safeName = name.replace(/'/g, "\\'");
+  const res = await drive.files.list({
+    q: `'${parentId}' in parents and name = '${safeName}' and mimeType = '${FOLDER_MIME}' and trashed = false`,
+    fields: 'files(id)',
+    pageSize: 5,
+  });
+  let id;
+  if (res.data.files && res.data.files.length > 0) {
+    id = res.data.files[0].id;
+  } else {
+    const created = await drive.files.create({
+      requestBody: { name, mimeType: FOLDER_MIME, parents: [parentId] },
+      fields: 'id',
+    });
+    id = created.data.id;
+  }
+  cache.set(key, id);
+  return id;
+}
+
+export async function getDriveFolders(drive) {
+  const queueFolderId = await findOrCreateRootFolder(
+    drive,
+    QUEUE_FOLDER_NAME,
+    process.env.DRIVE_QUEUE_FOLDER_ID || null
+  );
+  const uploadedFolderId = await findOrCreateRootFolder(
+    drive,
+    UPLOADED_FOLDER_NAME,
+    process.env.DRIVE_UPLOADED_FOLDER_ID || null
+  );
+  return { queueFolderId, uploadedFolderId };
+}
+
+export async function listPendingDriveVideos(drive, queueFolderId, maxResults = Infinity) {
+  const pending = [];
+
+  async function walk(folderId, pathPrefix) {
+    if (pending.length >= maxResults) return;
+    const children = await listFolderChildren(drive, folderId);
+    children.sort((a, b) => a.name.localeCompare(b.name));
+
+    const subfolders = [];
+    for (const item of children) {
+      if (item.mimeType === FOLDER_MIME) {
+        const lower = item.name.toLowerCase();
+        if (lower === 'uploaded' || lower === 'youtube shorts uploaded') continue;
+        subfolders.push(item);
+      } else if (item.mimeType?.startsWith('video/') || VIDEO_EXT_RE.test(item.name)) {
+        pending.push({
+          id: item.id,
+          name: item.name,
+          mimeType: item.mimeType || 'video/mp4',
+          sizeBytes: Number(item.size || 0),
+          parentId: folderId,
+          folderTopic: pathPrefix || 'General Shorts',
+          relativePath: pathPrefix ? `${pathPrefix}/${item.name}` : item.name,
+        });
+        if (pending.length >= maxResults) return;
+      }
+    }
+
+    for (const sub of subfolders) {
+      if (pending.length >= maxResults) return;
+      const nextPrefix = pathPrefix ? `${pathPrefix}/${sub.name}` : sub.name;
+      await walk(sub.id, nextPrefix);
+    }
+  }
+
+  await walk(queueFolderId, '');
+  return pending;
+}
+
+export async function readDriveHistory(drive, uploadedFolderId) {
+  const res = await drive.files.list({
+    q: `'${uploadedFolderId}' in parents and name = '${HISTORY_FILE_NAME}' and trashed = false`,
+    fields: 'files(id, name)',
+    pageSize: 5,
+  });
+  if (!res.data.files || res.data.files.length === 0) {
+    return { fileId: null, entries: [] };
+  }
+  const fileId = res.data.files[0].id;
+  const content = await drive.files.get({ fileId, alt: 'media' }, { responseType: 'text' });
+  const text = typeof content.data === 'string' ? content.data : JSON.stringify(content.data);
+  const parsed = text.trim() ? JSON.parse(text) : [];
+  return { fileId, entries: Array.isArray(parsed) ? parsed : [] };
+}
+
+export async function saveDriveHistory(drive, uploadedFolderId, existingFileId, entries) {
+  const body = Readable.from([JSON.stringify(entries, null, 2) + '\n']);
+  if (existingFileId) {
+    const res = await drive.files.update({
+      fileId: existingFileId,
+      media: { mimeType: 'application/json', body },
+      fields: 'id',
+    });
+    return res.data.id;
+  }
+  const res = await drive.files.create({
+    requestBody: {
+      name: HISTORY_FILE_NAME,
+      parents: [uploadedFolderId],
+      mimeType: 'application/json',
+    },
+    media: { mimeType: 'application/json', body },
+    fields: 'id',
+  });
+  return res.data.id;
+}
+
+export async function downloadDriveFile(drive, fileId, destPath) {
+  const res = await drive.files.get(
+    { fileId, alt: 'media', supportsAllDrives: true },
+    { responseType: 'stream' }
+  );
+  await new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(destPath);
+    res.data.on('error', reject);
+    out.on('error', reject);
+    out.on('finish', resolve);
+    res.data.pipe(out);
+  });
+}
+
+export async function moveDriveFileToUploaded(
+  drive,
+  fileId,
+  oldParentId,
+  uploadedRootId,
+  folderTopic,
+  folderCache = new Map()
+) {
+  const topFolderName = (folderTopic || 'General Shorts').split('/')[0];
+  const destFolderId = await ensureSubfolder(drive, uploadedRootId, topFolderName, folderCache);
+  await drive.files.update({
+    fileId,
+    addParents: destFolderId,
+    removeParents: oldParentId,
+    fields: 'id, parents',
+    supportsAllDrives: true,
+  });
+}
+
+function toIstDateString(date) {
+  const ist = new Date(date.getTime() + IST_OFFSET_MS);
+  return ist.toISOString().slice(0, 10);
+}
+
+function addDaysIstDate(dateStr, days) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export function getNextScheduleSlot(history, publishHourIst = 16) {
+  const hh = String(publishHourIst).padStart(2, '0');
+  const now = new Date();
+  const todayIst = toIstDateString(now);
+  const cutoff = new Date(`${todayIst}T${hh}:00:00+05:30`);
+  cutoff.setMinutes(cutoff.getMinutes() - 15);
+  let candidateDate = now < cutoff ? todayIst : addDaysIstDate(todayIst, 1);
+
+  for (const item of history) {
+    const refIso = item.scheduledFor || item.uploadedAt;
+    if (!refIso) continue;
+    const itemDateIst = toIstDateString(new Date(refIso));
+    const dayAfter = addDaysIstDate(itemDateIst, 1);
+    if (dayAfter > candidateDate) {
+      candidateDate = dayAfter;
+    }
+  }
+
+  return `${candidateDate}T${hh}:00:00+05:30`;
+}

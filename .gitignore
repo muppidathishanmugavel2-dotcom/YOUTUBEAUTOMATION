@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.local
+client_secrets.json
+client_secret*.json
+token.json
+tmp/
+.vercel/

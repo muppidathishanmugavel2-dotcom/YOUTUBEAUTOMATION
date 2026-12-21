@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube Shorts Cloud Scheduler</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #131a2a;
+      --border: #232d45;
+      --text: #e6ecf5;
+      --muted: #93a1b8;
+      --accent: #ff4e45;
+      --accent2: #3b82f6;
+      --green: #22c55e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1020px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    h1 { font-size: 1.5rem; }
+    .sub { color: var(--muted); font-size: 0.92rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .stat-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat-val { font-size: 1.75rem; font-weight: 700; margin-top: 6px; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    input, button {
+      background: #0e1422;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-size: 0.92rem;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: var(--accent2);
+      border-color: var(--accent2);
+      color: #fff;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    a { color: #60a5fa; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      background: rgba(34, 197, 94, 0.14);
+      color: var(--green);
+    }
+    .msg { margin-top: 8px; font-size: 0.9rem; color: var(--muted); }
+    .folders { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .folder-chip {
+      background: #1a2338;
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>YouTube Shorts Cloud Scheduler</h1>
+        <div class="sub">Google Drive Queue + Gemini AI Global SEO (8 Languages) + GitHub Actions + Vercel</div>
+      </div>
+      <div id="driveLinkWrap"></div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="stat-label">Pending in Drive</div>
+        <div class="stat-val" id="pendingCount">—</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Uploaded / Scheduled</div>
+        <div class="stat-val" id="uploadedCount">—</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Next Schedule Slot (IST)</div>
+        <div class="stat-val" id="nextSlot" style="font-size:1.15rem;margin-top:12px;">—</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;">
+      <div class="controls">
+        <label for="batchSize" class="sub">Batch Size:</label>
+        <input id="batchSize" type="number" min="1" max="20" value="10" style="width:78px;" />
+        <input id="pinInput" type="password" placeholder="Dashboard PIN (if set)" style="display:none;width:170px;" />
+        <button id="runBtn" class="primary">Run Upload Batch Now</button>
+        <button id="refreshBtn" class="secondary">Refresh</button>
+      </div>
+      <div id="statusMsg" class="msg">Loading Drive & YouTube schedule status...</div>
+      <div class="folders" id="foldersWrap"></div>
+    </div>
+
+    <div class="card">
+      <h2 style="font-size:1.05rem;margin-bottom:10px;">Recent & Upcoming Scheduled Shorts</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Scheduled (IST)</th>
+              <th>Folder</th>
+              <th>Title</th>
+              <th>Link</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody">
+            <tr><td colspan="5" class="sub">Loading...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const pendingEl = document.getElementById('pendingCount');
+    const uploadedEl = document.getElementById('uploadedCount');
+    const nextSlotEl = document.getElementById('nextSlot');
+    const statusMsg = document.getElementById('statusMsg');
+    const foldersWrap = document.getElementById('foldersWrap');
+    const historyBody = document.getElementById('historyBody');
+    const driveLinkWrap = document.getElementById('driveLinkWrap');
+    const pinInput = document.getElementById('pinInput');
+    const runBtn = document.getElementById('runBtn');
+    const refreshBtn = document.getElementById('refreshBtn');
+
+    function formatIst(iso) {
+      if (!iso) return 'Immediate';
+      return new Date(iso).toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+    }
+
+    async function loadStatus() {
+      statusMsg.textContent = 'Refreshing Google Drive & schedule status...';
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to load status');
+
+        pendingEl.textContent = data.pendingCount;
+        uploadedEl.textContent = data.uploadedCount;
+        nextSlotEl.textContent = formatIst(data.nextScheduleSlot);
+        driveLinkWrap.innerHTML = `<a href="${data.queueFolderUrl}" target="_blank" rel="noopener">Open Drive Queue Folder ↗</a>`;
+
+        pinInput.style.display = data.pinRequired ? 'inline-block' : 'none';
+        runBtn.disabled = !data.githubConfigured;
+        statusMsg.textContent = data.githubConfigured
+          ? 'Ready. GitHub Actions runs automatically every day at 4:00 PM IST.'
+          : 'Add GITHUB_TOKEN, GITHUB_OWNER, and GITHUB_REPO in Vercel env vars to enable Run Now.';
+
+        foldersWrap.innerHTML = '';
+        for (const [name, count] of Object.entries(data.folders || {})) {
+          const chip = document.createElement('div');
+          chip.className = 'folder-chip';
+          chip.textContent = `${name}: ${count}`;
+          foldersWrap.appendChild(chip);
+        }
+
+        if (!data.recentHistory?.length) {
+          historyBody.innerHTML = '<tr><td colspan="5" class="sub">No uploads recorded yet.</td></tr>';
+        } else {
+          historyBody.innerHTML = data.recentHistory
+            .map(
+              (item) => `<tr>
+                <td>${item.index}</td>
+                <td><span class="pill">${formatIst(item.scheduledFor || item.uploadedAt)}</span></td>
+                <td>${item.folderTopic || '-'}</td>
+                <td>${item.title || item.fileName}</td>
+                <td>${item.youtubeUrl ? `<a href="${item.youtubeUrl}" target="_blank" rel="noopener">Watch ↗</a>` : '-'}</td>
+              </tr>`
+            )
+            .join('');
+        }
+      } catch (err) {
+        statusMsg.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    runBtn.addEventListener('click', async () => {
+      runBtn.disabled = true;
+      statusMsg.textContent = 'Triggering GitHub Actions upload batch...';
+      try {
+        const res = await fetch('/api/trigger', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            batchSize: Number(document.getElementById('batchSize').value || 10),
+            pin: pinInput.value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to trigger workflow');
+        statusMsg.innerHTML = `Triggered batch of ${data.batchSize}! <a href="${data.actionsUrl}" target="_blank" rel="noopener">View GitHub Actions progress ↗</a>`;
+      } catch (err) {
+        statusMsg.textContent = 'Trigger error: ' + err.message;
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    refreshBtn.addEventListener('click', loadStatus);
+    loadStatus();
+  </script>
+</body>
+</html>

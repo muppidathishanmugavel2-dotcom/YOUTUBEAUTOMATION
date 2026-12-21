@@ -1,0 +1,17 @@
+{
+  "name": "youtube-cloud-shorts",
+  "version": "1.0.0",
+  "description": "Cloud-hosted Google Drive to YouTube Shorts daily scheduler with Gemini AI SEO & translations (GitHub Actions + Vercel)",
+  "type": "module",
+  "scripts": {
+    "auth": "node src/auth-setup.mjs",
+    "run": "node src/run-batch.mjs",
+    "status": "node src/status-cli.mjs"
+  },
+  "dependencies": {
+    "googleapis": "^171.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
