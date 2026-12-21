@@ -15,8 +15,8 @@ import {
 import { generateGlobalShortsSeo } from './gemini-seo.mjs';
 import { uploadScheduledShort } from './youtube-upload.mjs';
 
-const batchSize = Math.max(1, Number(process.env.BATCH_SIZE || 10));
-const publishHourIst = Number(process.env.PUBLISH_HOUR_IST || 16);
+const batchSize = Math.max(1, Number(process.env.BATCH_SIZE || 5));
+const videosPerDay = Math.max(1, Number(process.env.VIDEOS_PER_DAY || 5));
 
 const auth = getAuthClientFromEnvOrFile();
 const drive = getDriveClient(auth);
@@ -30,6 +30,7 @@ console.log(
     queueFolderId,
     uploadedFolderId,
     batchTarget: batchSize,
+    videosPerDay,
     foundPending: pending.length,
     alreadyLogged: history.length,
   })
@@ -45,7 +46,7 @@ const results = [];
 
 for (const item of pending) {
   const index = history.length + 1;
-  const scheduledFor = getNextScheduleSlot(history, publishHourIst);
+  const scheduledFor = getNextScheduleSlot(history, videosPerDay, true);
   const tmpFile = path.join(os.tmpdir(), `short_${item.id}_${Date.now()}.mp4`);
 
   try {

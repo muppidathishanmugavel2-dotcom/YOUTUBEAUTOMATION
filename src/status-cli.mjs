@@ -37,7 +37,7 @@ console.log(
       uploadedFolderId,
       pendingCount: pending.length,
       uploadedCount: history.length,
-      nextScheduleSlot: getNextScheduleSlot(history, Number(process.env.PUBLISH_HOUR_IST || 16)),
+      nextScheduleSlot: getNextScheduleSlot(history, Number(process.env.VIDEOS_PER_DAY || 5), false),
       folders: byFolder,
     },
     null,

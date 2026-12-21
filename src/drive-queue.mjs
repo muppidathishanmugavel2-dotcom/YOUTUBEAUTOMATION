@@ -210,23 +210,55 @@ function addDaysIstDate(dateStr, days) {
   return d.toISOString().slice(0, 10);
 }
 
-export function getNextScheduleSlot(history, publishHourIst = 16) {
-  const hh = String(publishHourIst).padStart(2, '0');
-  const now = new Date();
-  const todayIst = toIstDateString(now);
-  const cutoff = new Date(`${todayIst}T${hh}:00:00+05:30`);
-  cutoff.setMinutes(cutoff.getMinutes() - 15);
-  let candidateDate = now < cutoff ? todayIst : addDaysIstDate(todayIst, 1);
+const DAILY_BASE_SLOTS_IST = [
+  { hour: 9, minute: 15 },
+  { hour: 12, minute: 30 },
+  { hour: 16, minute: 5 },
+  { hour: 19, minute: 45 },
+  { hour: 22, minute: 30 },
+];
 
+function formatSlotWithJitter(dateStr, slot, jitterMinutes = 0) {
+  const base = new Date(
+    `${dateStr}T${String(slot.hour).padStart(2, '0')}:${String(slot.minute).padStart(2, '0')}:00+05:30`
+  );
+  base.setMinutes(base.getMinutes() + jitterMinutes);
+  const ist = new Date(base.getTime() + IST_OFFSET_MS);
+  const iso = ist.toISOString();
+  return `${iso.slice(0, 19)}+05:30`;
+}
+
+export function getNextScheduleSlot(history, videosPerDay = 5, withJitter = true) {
+  const perDay = Math.min(DAILY_BASE_SLOTS_IST.length, Math.max(1, Number(videosPerDay) || 5));
+  const now = new Date();
+  const minFuture = new Date(now.getTime() + 15 * 60 * 1000);
+  const todayIst = toIstDateString(now);
+
+  // Count how many videos are already scheduled on each future/today IST date
+  const countsByDate = new Map();
+  let latestDate = todayIst;
   for (const item of history) {
-    const refIso = item.scheduledFor || item.uploadedAt;
-    if (!refIso) continue;
-    const itemDateIst = toIstDateString(new Date(refIso));
-    const dayAfter = addDaysIstDate(itemDateIst, 1);
-    if (dayAfter > candidateDate) {
-      candidateDate = dayAfter;
-    }
+    if (!item.scheduledFor) continue;
+    const d = toIstDateString(new Date(item.scheduledFor));
+    countsByDate.set(d, (countsByDate.get(d) || 0) + 1);
+    if (d > latestDate) latestDate = d;
   }
 
-  return `${candidateDate}T${hh}:00:00+05:30`;
+  let checkDate = todayIst;
+  for (let dayOffset = 0; dayOffset < 3650; dayOffset += 1) {
+    const usedCount = countsByDate.get(checkDate) || 0;
+    if (usedCount < perDay) {
+      for (let slotIdx = usedCount; slotIdx < perDay; slotIdx += 1) {
+        const slot = DAILY_BASE_SLOTS_IST[slotIdx];
+        const jitter = withJitter ? Math.floor(Math.random() * 15) - 7 : 0;
+        const candidateIso = formatSlotWithJitter(checkDate, slot, jitter);
+        if (new Date(candidateIso) > minFuture) {
+          return candidateIso;
+        }
+      }
+    }
+    checkDate = addDaysIstDate(checkDate, 1);
+  }
+
+  return formatSlotWithJitter(addDaysIstDate(latestDate, 1), DAILY_BASE_SLOTS_IST[0], 0);
 }

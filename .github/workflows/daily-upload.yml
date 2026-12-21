@@ -2,14 +2,14 @@ name: Daily YouTube Shorts Cloud Scheduler
 
 on:
   schedule:
-    # 10:30 UTC = 16:00 IST (4:00 PM IST) every day
-    - cron: '30 10 * * *'
+    # 02:30 UTC = 08:00 AM IST every day (schedules 5 Shorts across varied IST times that day)
+    - cron: '30 2 * * *'
   workflow_dispatch:
     inputs:
       batch_size:
-        description: 'Number of Shorts to schedule in this run (1-20)'
+        description: 'Number of Shorts to schedule in this run (1-25)'
         required: false
-        default: '10'
+        default: '5'
 
 permissions:
   contents: read
@@ -39,6 +39,6 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           DRIVE_QUEUE_FOLDER_ID: ${{ secrets.DRIVE_QUEUE_FOLDER_ID }}
           DRIVE_UPLOADED_FOLDER_ID: ${{ secrets.DRIVE_UPLOADED_FOLDER_ID }}
-          BATCH_SIZE: ${{ github.event.inputs.batch_size || vars.BATCH_SIZE || '10' }}
-          PUBLISH_HOUR_IST: ${{ vars.PUBLISH_HOUR_IST || '16' }}
+          BATCH_SIZE: ${{ github.event.inputs.batch_size || vars.BATCH_SIZE || '5' }}
+          VIDEOS_PER_DAY: ${{ vars.VIDEOS_PER_DAY || '5' }}
         run: npm run run

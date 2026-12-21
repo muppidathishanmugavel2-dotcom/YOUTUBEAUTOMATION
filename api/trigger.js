@@ -17,7 +17,7 @@ export default async function handler(req, res) {
     });
   }
 
-  const batchSize = String(Math.min(20, Math.max(1, Number(req.body?.batchSize || 10))));
+  const batchSize = String(Math.min(25, Math.max(1, Number(req.body?.batchSize || 5))));
   const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/actions/workflows/daily-upload.yml/dispatches`;
 
   try {

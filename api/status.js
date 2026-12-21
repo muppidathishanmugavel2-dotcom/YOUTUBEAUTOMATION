@@ -33,7 +33,7 @@ export default async function handler(req, res) {
       queueFolderUrl: `https://drive.google.com/drive/folders/${queueFolderId}`,
       pendingCount: pending.length,
       uploadedCount: history.length,
-      nextScheduleSlot: getNextScheduleSlot(history, Number(process.env.PUBLISH_HOUR_IST || 16)),
+      nextScheduleSlot: getNextScheduleSlot(history, Number(process.env.VIDEOS_PER_DAY || 5), false),
       folders,
       recentHistory: upcoming,
       githubConfigured: Boolean(process.env.GITHUB_TOKEN && process.env.GITHUB_OWNER && process.env.GITHUB_REPO),
