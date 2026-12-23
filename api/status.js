@@ -1,4 +1,4 @@
-import { getAuthClientFromEnvOrFile } from '../src/google-auth.mjs';
+import { formatGoogleAuthError, getAuthClientFromEnvOrFile } from '../src/google-auth.mjs';
 import {
   getDriveClient,
   getDriveFolders,
@@ -40,6 +40,6 @@ export default async function handler(req, res) {
       pinRequired: Boolean(process.env.DASHBOARD_PIN),
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message || 'Failed to fetch Drive/YouTube status' });
+    return res.status(500).json({ error: formatGoogleAuthError(err) || 'Failed to fetch Drive/YouTube status' });
   }
 }

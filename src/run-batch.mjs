@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getAuthClientFromEnvOrFile } from './google-auth.mjs';
+import { formatGoogleAuthError, getAuthClientFromEnvOrFile } from './google-auth.mjs';
 import {
+  deleteOrMoveUploadedDriveFile,
   downloadDriveFile,
   getDriveClient,
   getDriveFolders,
   getNextScheduleSlot,
   listPendingDriveVideos,
-  moveDriveFileToUploaded,
   readDriveHistory,
   saveDriveHistory,
 } from './drive-queue.mjs';
@@ -18,13 +18,24 @@ import { uploadScheduledShort } from './youtube-upload.mjs';
 const batchSize = Math.max(1, Number(process.env.BATCH_SIZE || 5));
 const videosPerDay = Math.max(1, Number(process.env.VIDEOS_PER_DAY || 5));
 
-const auth = getAuthClientFromEnvOrFile();
-const drive = getDriveClient(auth);
-const { queueFolderId, uploadedFolderId } = await getDriveFolders(drive);
-const { fileId: initialHistoryId, entries: history } = await readDriveHistory(drive, uploadedFolderId);
-let historyFileId = initialHistoryId;
+let auth;
+let drive;
+let queueFolderId;
+let uploadedFolderId;
+let historyFileId;
+let history;
+let pending;
 
-const pending = await listPendingDriveVideos(drive, queueFolderId, batchSize);
+try {
+  auth = getAuthClientFromEnvOrFile();
+  drive = getDriveClient(auth);
+  ({ queueFolderId, uploadedFolderId } = await getDriveFolders(drive));
+  ({ fileId: historyFileId, entries: history } = await readDriveHistory(drive, uploadedFolderId));
+  pending = await listPendingDriveVideos(drive, queueFolderId, batchSize);
+} catch (err) {
+  console.error('Initialization failed:', formatGoogleAuthError(err));
+  process.exit(1);
+}
 console.log(
   JSON.stringify({
     queueFolderId,
@@ -69,7 +80,7 @@ for (const item of pending) {
       publishAt: scheduledFor,
     });
 
-    await moveDriveFileToUploaded(
+    const driveResult = await deleteOrMoveUploadedDriveFile(
       drive,
       item.id,
       item.parentId,
@@ -77,6 +88,7 @@ for (const item of pending) {
       item.folderTopic,
       folderCache
     );
+    console.log(`[${index}] Drive cleanup: ${driveResult}`);
 
     const record = {
       index,

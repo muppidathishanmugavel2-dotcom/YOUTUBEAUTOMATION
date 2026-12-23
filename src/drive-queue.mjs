@@ -188,6 +188,27 @@ export async function downloadDriveFile(drive, fileId, destPath) {
   });
 }
 
+export async function deleteOrMoveUploadedDriveFile(
+  drive,
+  fileId,
+  oldParentId,
+  uploadedRootId,
+  folderTopic,
+  folderCache = new Map()
+) {
+  try {
+    await drive.files.delete({
+      fileId,
+      supportsAllDrives: true,
+    });
+    return 'deleted';
+  } catch (err) {
+    // Fallback for shared files where the user isn't the owner so it won't be re-uploaded
+    await moveDriveFileToUploaded(drive, fileId, oldParentId, uploadedRootId, folderTopic, folderCache);
+    return `moved (${err?.message || 'delete not permitted'})`;
+  }
+}
+
 export async function moveDriveFileToUploaded(
   drive,
   fileId,

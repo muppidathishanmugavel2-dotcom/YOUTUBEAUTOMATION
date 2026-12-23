@@ -16,18 +16,31 @@ const raw = JSON.parse(fs.readFileSync(secretsPath, 'utf8'));
 const creds = raw.installed || raw.web;
 const tokenPath = path.join(process.cwd(), 'token.json');
 
+let callbackHost = '127.0.0.1';
 let callbackPort = 0;
 let callbackPath = '/';
-if (raw.web && creds.redirect_uris?.length) {
-  const parsed = new URL(creds.redirect_uris[0]);
-  callbackPort = Number(parsed.port) || 3456;
-  callbackPath = parsed.pathname || '/';
+if (raw.web) {
+  const localUri = (creds.redirect_uris || []).find((u) => /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(u));
+  if (localUri) {
+    const parsed = new URL(localUri);
+    callbackHost = parsed.hostname;
+    callbackPort = Number(parsed.port) || 3456;
+    callbackPath = parsed.pathname || '/';
+  } else {
+    callbackPort = 3456;
+    callbackPath = '/oauth2callback';
+    console.warn(
+      `\n[!] Your OAuth client is a Web client without a local redirect URI.\n` +
+      `    In Google Cloud Console -> Clients -> Authorized redirect URIs, add:\n` +
+      `    http://127.0.0.1:3456/oauth2callback\n`
+    );
+  }
 }
 
 const server = http.createServer();
-server.listen(callbackPort, '127.0.0.1', () => {
+server.listen(callbackPort, callbackHost, () => {
   const addr = server.address();
-  const redirectUri = `http://127.0.0.1:${addr.port}${callbackPath}`;
+  const redirectUri = `http://${callbackHost}:${addr.port}${callbackPath}`;
   const oauth2Client = new google.auth.OAuth2(creds.client_id, creds.client_secret, redirectUri);
 
   const authUrl = oauth2Client.generateAuthUrl({

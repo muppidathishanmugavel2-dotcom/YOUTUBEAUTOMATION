@@ -68,3 +68,20 @@ export function getAuthClientFromEnvOrFile(baseDir = process.cwd()) {
 
   return oauth2Client;
 }
+
+export function formatGoogleAuthError(err) {
+  const raw =
+    err?.response?.data?.error ||
+    err?.cause?.message ||
+    err?.message ||
+    String(err);
+  if (/invalid_grant/i.test(String(raw)) || /invalid_grant/i.test(String(err?.message || ''))) {
+    return (
+      'Google OAuth refresh token is invalid, expired, or revoked (invalid_grant). ' +
+      'If your Google Cloud OAuth app is still in "Testing" mode, refresh tokens expire after 7 days. ' +
+      'Publish the app ("In production") in Google Cloud Console -> Google Auth platform -> Audience, ' +
+      're-run "npm run auth" locally, and update GOOGLE_REFRESH_TOKEN in GitHub Secrets and Vercel.'
+    );
+  }
+  return err?.message || 'Google authentication or API request failed';
+}

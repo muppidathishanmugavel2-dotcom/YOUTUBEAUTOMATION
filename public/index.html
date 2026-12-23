@@ -223,6 +223,7 @@
         }
       } catch (err) {
         statusMsg.textContent = 'Error: ' + err.message;
+        historyBody.innerHTML = '<tr><td colspan="5" class="sub">Failed to load schedule (see error above).</td></tr>';
       }
     }
 
