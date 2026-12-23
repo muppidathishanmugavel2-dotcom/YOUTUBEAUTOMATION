@@ -19,14 +19,28 @@ export function resolveLocalSecretsPath(baseDir = process.cwd()) {
 }
 
 export function getAuthClientFromEnvOrFile(baseDir = process.cwd()) {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-  const refreshToken = process.env.GOOGLE_REFRESH_TOKEN;
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  const refreshToken = process.env.GOOGLE_REFRESH_TOKEN?.trim();
 
   if (clientId && clientSecret && refreshToken) {
     const oauth2Client = new google.auth.OAuth2(clientId, clientSecret, 'http://127.0.0.1');
     oauth2Client.setCredentials({ refresh_token: refreshToken });
     return oauth2Client;
+  }
+
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const status = {
+      GOOGLE_CLIENT_ID: Boolean(clientId),
+      GOOGLE_CLIENT_SECRET: Boolean(clientSecret),
+      GOOGLE_REFRESH_TOKEN: Boolean(refreshToken),
+      GEMINI_API_KEY: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      DRIVE_QUEUE_FOLDER_ID: Boolean(process.env.DRIVE_QUEUE_FOLDER_ID?.trim()),
+      DRIVE_UPLOADED_FOLDER_ID: Boolean(process.env.DRIVE_UPLOADED_FOLDER_ID?.trim()),
+    };
+    throw new Error(
+      `Missing required Google OAuth secrets in GitHub Actions Repository Secrets: ${JSON.stringify(status)}`
+    );
   }
 
   const secretsPath = resolveLocalSecretsPath(baseDir);

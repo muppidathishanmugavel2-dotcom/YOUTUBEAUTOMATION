@@ -75,16 +75,24 @@ export async function ensureSubfolder(drive, parentId, name, cache = new Map()) 
   return id;
 }
 
+function normalizeFolderId(raw) {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const urlMatch = trimmed.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+  return urlMatch ? urlMatch[1] : trimmed;
+}
+
 export async function getDriveFolders(drive) {
   const queueFolderId = await findOrCreateRootFolder(
     drive,
     QUEUE_FOLDER_NAME,
-    process.env.DRIVE_QUEUE_FOLDER_ID || null
+    normalizeFolderId(process.env.DRIVE_QUEUE_FOLDER_ID)
   );
   const uploadedFolderId = await findOrCreateRootFolder(
     drive,
     UPLOADED_FOLDER_NAME,
-    process.env.DRIVE_UPLOADED_FOLDER_ID || null
+    normalizeFolderId(process.env.DRIVE_UPLOADED_FOLDER_ID)
   );
   return { queueFolderId, uploadedFolderId };
 }
