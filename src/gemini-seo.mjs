@@ -1,20 +1,39 @@
 import fs from 'node:fs';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const GEMINI_MODELS = Array.from(
+  new Set(
+    [process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'].filter(Boolean)
+  )
+);
 const TARGET_LANGS = ['es', 'hi', 'pt', 'fr', 'ar', 'id', 'de', 'ja'];
 
-function buildFallbackMetadata(fileName, folderTopic, index) {
-  const cleanFolder = (folderTopic || 'Shorts')
+function cleanTopicName(folderTopic) {
+  const raw = (folderTopic || 'Shorts')
     .split(/[\\/]/)
     .filter(Boolean)
     .pop()
-    ?.replace(/[-_]+/g, ' ')
-    .replace(/\d+-\d+-\d+T\d+Z.*/i, '')
-    .trim() || 'Viral';
+    ?.replace(/\d{4}-\d{2}-\d{2}T[\d:]+Z.*/i, '')
+    .replace(/\b\d+\s*(to|-)\s*\d+\b/gi, '')
+    .replace(/^\d+\s+/, '')
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return raw || 'Daily Motivation';
+}
+
+function buildFallbackMetadata(fileName, folderTopic, index) {
+  const cleanFolder = cleanTopicName(folderTopic);
   const topicTag = cleanFolder.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'viral';
-  const title = `${cleanFolder} Moment #${index} #shorts #${topicTag}`.slice(0, 85);
-  const description = `Watch this ${cleanFolder} Short! Subscribe for daily Shorts.\n\n#shorts #${topicTag} #trending #viral`;
+  const hooks = [
+    `This ${cleanFolder} Truth Will Change Your Perspective #shorts`,
+    `Watch This Before You Give Up (${cleanFolder}) #shorts`,
+    `99% People Miss This ${cleanFolder} Secret #shorts`,
+    `One ${cleanFolder} Habit That Changes Everything #shorts`,
+    `Stop Scrolling & Hear This ${cleanFolder} Advice #shorts`,
+  ];
+  const title = hooks[(index - 1) % hooks.length].slice(0, 85);
+  const description = `${cleanFolder} — watch till the end! Follow for daily high-impact Shorts.\n\n#shorts #${topicTag} #mindset #trending #viral`;
   return {
     title,
     description,
@@ -93,70 +112,99 @@ async function deleteGeminiFile(apiKey, fileName) {
   }
 }
 
+function parseGeminiJson(rawText) {
+  const cleaned = String(rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  const jsonSlice = start !== -1 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+  return JSON.parse(jsonSlice);
+}
+
+async function callGeminiWithFallback(apiKey, parts) {
+  let lastErr = null;
+  for (const model of GEMINI_MODELS) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const genRes = await fetch(
+        `${GEMINI_BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              temperature: 0.75,
+            },
+          }),
+        }
+      );
+
+      if (genRes.ok) {
+        const genJson = await genRes.json();
+        const rawText = genJson.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (rawText) {
+          return parseGeminiJson(rawText);
+        }
+        lastErr = new Error(`Empty response from ${model}`);
+        break;
+      }
+
+      const errText = await genRes.text();
+      lastErr = new Error(`Gemini ${model} failed (${genRes.status}): ${errText}`);
+      if (genRes.status === 429 || genRes.status >= 500) {
+        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+        continue;
+      }
+      break;
+    }
+  }
+  throw lastErr || new Error('All Gemini models failed');
+}
+
 export async function generateGlobalShortsSeo({ filePath, mimeType, fileName, folderTopic, index }) {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    console.warn('GEMINI_API_KEY not set; using fallback metadata.');
+    console.error('GEMINI_API_KEY not set in environment; using fallback metadata.');
     return buildFallbackMetadata(fileName, folderTopic, index);
   }
 
-  let geminiFile = null;
-  try {
-    geminiFile = await uploadFileToGemini(apiKey, filePath, mimeType || 'video/mp4', fileName);
-
-    const prompt = `You are a YouTube Shorts SEO & global growth expert.
-Analyze this Short video (visuals, captions, and audio) along with its folder context: "${folderTopic}".
+  const cleanTopic = cleanTopicName(folderTopic);
+  const seoPrompt = `You are a YouTube Shorts SEO & viral organic growth strategist.
+Analyze this Short video (visuals, on-screen captions, spoken audio, and emotion) with topic hint: "${cleanTopic}" (file: "${fileName}").
+Rules for maximum organic reach on YouTube Shorts:
+- Title MUST be 45-70 characters, punchy curiosity/value hook based on what is actually said or shown in the video, ending with "#shorts" and 1 relevant niche hashtag (NEVER include folder numbers like "1 To 100" or "#1to100").
+- Description: 2 engaging keyword-rich lines summarizing the video's core takeaway + subscribe CTA + 3 to 5 relevant trending hashtags.
+- Tags: 10 to 15 high-search SEO keywords (no #).
 Return ONLY valid JSON matching this schema:
 {
-  "title": "Catchy curiosity-driven English title <= 85 chars ending with #shorts and 1 topic hashtag",
-  "description": "Engaging 2-line summary + call-to-action to subscribe + 3 to 5 relevant trending hashtags",
+  "title": "Curiosity-driven English title <= 70 chars ending with #shorts #niche",
+  "description": "2-line keyword-rich hook + CTA + 3 to 5 hashtags",
   "tags": ["10 to 15 high-search SEO keywords without #"],
   "category": "YouTube categoryId string: 28 (Science & Tech), 27 (Education), 24 (Entertainment), 22 (People & Blogs), or 10 (Music)",
   "defaultLanguage": "en",
   "localizations": {
-    "es": { "title": "<= 90 chars Spanish title with #shorts", "description": "Spanish description + hashtags" },
-    "hi": { "title": "<= 90 chars Hindi title with #shorts", "description": "Hindi description + hashtags" },
-    "pt": { "title": "<= 90 chars Portuguese title with #shorts", "description": "Portuguese description + hashtags" },
-    "fr": { "title": "<= 90 chars French title with #shorts", "description": "French description + hashtags" },
-    "ar": { "title": "<= 90 chars Arabic title with #shorts", "description": "Arabic description + hashtags" },
-    "id": { "title": "<= 90 chars Indonesian title with #shorts", "description": "Indonesian description + hashtags" },
-    "de": { "title": "<= 90 chars German title with #shorts", "description": "German description + hashtags" },
-    "ja": { "title": "<= 90 chars Japanese title with #shorts", "description": "Japanese description + hashtags" }
+    "es": { "title": "<= 85 chars Spanish title with #shorts", "description": "Spanish description + hashtags" },
+    "hi": { "title": "<= 85 chars Hindi title with #shorts", "description": "Hindi description + hashtags" },
+    "pt": { "title": "<= 85 chars Portuguese title with #shorts", "description": "Portuguese description + hashtags" },
+    "fr": { "title": "<= 85 chars French title with #shorts", "description": "French description + hashtags" },
+    "ar": { "title": "<= 85 chars Arabic title with #shorts", "description": "Arabic description + hashtags" },
+    "id": { "title": "<= 85 chars Indonesian title with #shorts", "description": "Indonesian description + hashtags" },
+    "de": { "title": "<= 85 chars German title with #shorts", "description": "German description + hashtags" },
+    "ja": { "title": "<= 85 chars Japanese title with #shorts", "description": "Japanese description + hashtags" }
   }
 }`;
 
-    const genRes = await fetch(
-      `${GEMINI_BASE}/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { file_data: { mime_type: geminiFile.mimeType || mimeType || 'video/mp4', file_uri: geminiFile.uri } },
-                { text: prompt },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.7,
-          },
-        }),
-      }
-    );
-
-    if (!genRes.ok) {
-      throw new Error(`Gemini generateContent failed (${genRes.status}): ${await genRes.text()}`);
-    }
-    const genJson = await genRes.json();
-    const rawText = genJson.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      throw new Error('Empty response from Gemini');
-    }
-    const parsed = JSON.parse(rawText);
+  let geminiFile = null;
+  try {
+    geminiFile = await uploadFileToGemini(apiKey, filePath, mimeType || 'video/mp4', fileName);
+    const parsed = await callGeminiWithFallback(apiKey, [
+      { file_data: { mime_type: geminiFile.mimeType || mimeType || 'video/mp4', file_uri: geminiFile.uri } },
+      { text: seoPrompt },
+    ]);
 
     const localizations = {};
     for (const lang of TARGET_LANGS) {
@@ -170,7 +218,7 @@ Return ONLY valid JSON matching this schema:
     }
 
     return {
-      title: String(parsed.title || `Short #${index} #shorts`).slice(0, 100),
+      title: String(parsed.title || buildFallbackMetadata(fileName, folderTopic, index).title).slice(0, 100),
       description: String(parsed.description || '#shorts').slice(0, 5000),
       tags: Array.isArray(parsed.tags)
         ? parsed.tags.map((t) => String(t).trim().replace(/^#/, '')).filter(Boolean).slice(0, 15)
@@ -180,7 +228,7 @@ Return ONLY valid JSON matching this schema:
       localizations,
     };
   } catch (err) {
-    console.warn(`Gemini SEO fallback for ${fileName}:`, err.message);
+    console.error(`Gemini video SEO error for ${fileName}:`, err.message);
     return buildFallbackMetadata(fileName, folderTopic, index);
   } finally {
     if (geminiFile?.name) {
