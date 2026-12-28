@@ -104,3 +104,7 @@ for (const entry of targets) {
 }
 
 console.log(`Done! Updated ${updatedCount} video(s) on YouTube and in Drive upload-history.json.`);
+if (targets.length > 0 && updatedCount === 0) {
+  console.error('No videos were updated. Check the errors above.');
+  process.exit(1);
+}

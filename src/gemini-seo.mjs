@@ -3,7 +3,13 @@ import fs from 'node:fs';
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
 const GEMINI_MODELS = Array.from(
   new Set(
-    [process.env.GEMINI_MODEL, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'].filter(Boolean)
+    [
+      process.env.GEMINI_MODEL,
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-flash-latest',
+      'gemini-2.0-flash',
+    ].filter(Boolean)
   )
 );
 const TARGET_LANGS = ['es', 'hi', 'pt', 'fr', 'ar', 'id', 'de', 'ja'];
@@ -124,9 +130,33 @@ function parseGeminiJson(rawText) {
   return JSON.parse(jsonSlice);
 }
 
+async function discoverFlashModels(apiKey) {
+  try {
+    const res = await fetch(`${GEMINI_BASE}/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.models || [])
+      .filter(
+        (m) =>
+          m.supportedGenerationMethods?.includes('generateContent') &&
+          /gemini.*flash/i.test(m.name || '')
+      )
+      .map((m) => m.name.replace(/^models\//, ''));
+  } catch {
+    return [];
+  }
+}
+
 async function callGeminiWithFallback(apiKey, parts) {
-  let lastErr = null;
-  for (const model of GEMINI_MODELS) {
+  const errors = [];
+  const tried = new Set();
+  const candidates = [...GEMINI_MODELS];
+
+  for (let idx = 0; idx < candidates.length; idx += 1) {
+    const model = candidates[idx];
+    if (tried.has(model)) continue;
+    tried.add(model);
+
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const genRes = await fetch(
         `${GEMINI_BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -149,20 +179,27 @@ async function callGeminiWithFallback(apiKey, parts) {
         if (rawText) {
           return parseGeminiJson(rawText);
         }
-        lastErr = new Error(`Empty response from ${model}`);
+        errors.push(`${model}: empty response`);
         break;
       }
 
       const errText = await genRes.text();
-      lastErr = new Error(`Gemini ${model} failed (${genRes.status}): ${errText}`);
+      errors.push(`${model} (${genRes.status}): ${errText.slice(0, 220)}`);
       if (genRes.status === 429 || genRes.status >= 500) {
         await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
         continue;
       }
       break;
     }
+
+    if (idx === GEMINI_MODELS.length - 1) {
+      const discovered = await discoverFlashModels(apiKey);
+      for (const m of discovered) {
+        if (!tried.has(m)) candidates.push(m);
+      }
+    }
   }
-  throw lastErr || new Error('All Gemini models failed');
+  throw new Error(`All Gemini models failed -> ${errors.join(' | ')}`);
 }
 
 function buildSeoResult(parsed, fallbackTitle) {
