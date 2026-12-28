@@ -132,16 +132,20 @@ function parseGeminiJson(rawText) {
 
 async function discoverFlashModels(apiKey) {
   try {
-    const res = await fetch(`${GEMINI_BASE}/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+    const res = await fetch(`${GEMINI_BASE}/v1beta/models?key=${encodeURIComponent(apiKey)}`, {
+      signal: AbortSignal.timeout(15000),
+    });
     if (!res.ok) return [];
     const data = await res.json();
     return (data.models || [])
       .filter(
         (m) =>
           m.supportedGenerationMethods?.includes('generateContent') &&
-          /gemini.*flash/i.test(m.name || '')
+          /gemini.*flash/i.test(m.name || '') &&
+          !/thinking|image|tts|live|audio|robotics/i.test(m.name || '')
       )
-      .map((m) => m.name.replace(/^models\//, ''));
+      .map((m) => m.name.replace(/^models\//, ''))
+      .slice(0, 2);
   } catch {
     return [];
   }
@@ -163,6 +167,7 @@ async function callGeminiWithFallback(apiKey, parts) {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(45000),
           body: JSON.stringify({
             contents: [{ role: 'user', parts }],
             generationConfig: {
@@ -186,7 +191,7 @@ async function callGeminiWithFallback(apiKey, parts) {
       const errText = await genRes.text();
       errors.push(`${model} (${genRes.status}): ${errText.slice(0, 220)}`);
       if (genRes.status === 429 || genRes.status >= 500) {
-        await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 1500));
         continue;
       }
       break;
@@ -265,6 +270,39 @@ Return ONLY valid JSON:
 
   const parsed = await callGeminiWithFallback(apiKey, [{ text: prompt }]);
   return buildSeoResult(parsed, buildFallbackMetadata(fileName, folderTopic, index).title);
+}
+
+export async function generateBatchTextShortsSeo(items, avoidTitles = []) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is required to generate SEO titles.');
+  }
+
+  const recentAvoid = avoidTitles.slice(-25).map((t) => `- ${t}`).join('\n');
+  const itemLines = items
+    .map((it) => `- index=${it.index}, topic="${cleanTopicName(it.folderTopic)}", file="${it.fileName}"`)
+    .join('\n');
+
+  const prompt = `You are a YouTube Shorts SEO & viral organic growth strategist.
+Generate ${items.length} COMPLETELY UNIQUE, high-CTR YouTube Shorts SEO entries for these items:
+${itemLines}
+
+Rules:
+- Every title MUST be 45-70 characters, strong curiosity/emotional/value hook, ending with "#shorts" and 1 relevant niche hashtag.
+- NEVER use generic patterns like "Moment #", "1 To 100", or "#1to100".
+- Every title must be distinct from the others AND from these already-used titles:
+${recentAvoid || '(none)'}
+- Return ONLY valid JSON: { "items": [ { "index": <number>, "title": "...", "description": "2-line hook + CTA + 3-5 hashtags", "tags": ["10-15 keywords"], "category": "22", "defaultLanguage": "en", "localizations": { "es": {"title":"...","description":"..."}, "hi": {"title":"...","description":"..."}, "pt": {"title":"...","description":"..."}, "fr": {"title":"...","description":"..."}, "ar": {"title":"...","description":"..."}, "id": {"title":"...","description":"..."}, "de": {"title":"...","description":"..."}, "ja": {"title":"...","description":"..."} } } ] }`;
+
+  const parsed = await callGeminiWithFallback(apiKey, [{ text: prompt }]);
+  const list = Array.isArray(parsed?.items) ? parsed.items : Array.isArray(parsed) ? parsed : [];
+  const byIndex = new Map();
+  for (const row of list) {
+    if (row && row.index != null) {
+      byIndex.set(Number(row.index), buildSeoResult(row, `Daily Inspiration #${row.index} #shorts`));
+    }
+  }
+  return byIndex;
 }
 
 export async function generateGlobalShortsSeo({ filePath, mimeType, fileName, folderTopic, index }) {
