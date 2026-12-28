@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { formatGoogleAuthError, getAuthClientFromEnvOrFile } from './google-auth.mjs';
 import {
   deleteOrMoveUploadedDriveFile,
@@ -14,6 +16,41 @@ import {
 } from './drive-queue.mjs';
 import { generateGlobalShortsSeo } from './gemini-seo.mjs';
 import { uploadScheduledShort } from './youtube-upload.mjs';
+
+const execFileAsync = promisify(execFile);
+const logoPath = path.join(process.cwd(), 'logo', 'logo.png');
+
+async function applyLogoWatermark(inputPath, outputPath) {
+  if (!fs.existsSync(logoPath)) return inputPath;
+  try {
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        inputPath,
+        '-i',
+        logoPath,
+        '-filter_complex',
+        '[1:v]scale=110:-1,format=rgba,colorchannelmixer=aa=0.88[wm];[0:v][wm]overlay=W-w-28:28',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '22',
+        '-c:a',
+        'copy',
+        outputPath,
+      ],
+      { timeout: 120000 }
+    );
+    return fs.existsSync(outputPath) ? outputPath : inputPath;
+  } catch (err) {
+    console.warn('Logo watermark skipped (ffmpeg unavailable or failed):', err.message);
+    return inputPath;
+  }
+}
 
 const batchSize = Math.max(1, Number(process.env.BATCH_SIZE || 5));
 const videosPerDay = Math.max(1, Number(process.env.VIDEOS_PER_DAY || 5));
@@ -59,6 +96,7 @@ for (const item of pending) {
   const index = history.length + 1;
   const scheduledFor = getNextScheduleSlot(history, videosPerDay, true);
   const tmpFile = path.join(os.tmpdir(), `short_${item.id}_${Date.now()}.mp4`);
+  const brandedFile = path.join(os.tmpdir(), `short_${item.id}_${Date.now()}_logo.mp4`);
 
   try {
     console.log(`\n[${index}] Downloading from Drive: ${item.relativePath}`);
@@ -73,9 +111,14 @@ for (const item of pending) {
       index,
     });
 
+    const uploadPath = await applyLogoWatermark(tmpFile, brandedFile);
+    if (uploadPath === brandedFile) {
+      console.log(`[${index}] Applied channel logo watermark.`);
+    }
+
     console.log(`[${index}] Uploading to YouTube scheduled for ${scheduledFor}: ${seo.title}`);
     const uploaded = await uploadScheduledShort(auth, {
-      filePath: tmpFile,
+      filePath: uploadPath,
       seo,
       publishAt: scheduledFor,
     });
@@ -99,6 +142,7 @@ for (const item of pending) {
       youtubeUrl: uploaded.url,
       scheduledFor,
       languages: uploaded.languages,
+      geminiTokens: seo.usageTokens || 0,
       uploadedAt: new Date().toISOString(),
     };
     history.push(record);
@@ -115,6 +159,9 @@ for (const item of pending) {
   } finally {
     if (fs.existsSync(tmpFile)) {
       fs.unlinkSync(tmpFile);
+    }
+    if (fs.existsSync(brandedFile)) {
+      fs.unlinkSync(brandedFile);
     }
   }
 }

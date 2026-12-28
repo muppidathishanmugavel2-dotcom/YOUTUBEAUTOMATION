@@ -27,6 +27,16 @@ export default async function handler(req, res) {
     }
 
     const upcoming = history.slice(-25).reverse();
+    const todayIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    let todayCalls = 0;
+    let totalTokens = 0;
+    for (const item of history) {
+      if (item.geminiTokens) totalTokens += Number(item.geminiTokens) || 0;
+      if (item.uploadedAt) {
+        const dIst = new Date(new Date(item.uploadedAt).getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        if (dIst === todayIst) todayCalls += 1;
+      }
+    }
 
     return res.status(200).json({
       queueFolderId,
@@ -34,6 +44,12 @@ export default async function handler(req, res) {
       pendingCount: pending.length,
       uploadedCount: history.length,
       nextScheduleSlot: getNextScheduleSlot(history, Number(process.env.VIDEOS_PER_DAY || 5), false),
+      geminiUsage: {
+        todayRequests: todayCalls,
+        dailyFreeLimitHint: 250,
+        trackedTokens: totalTokens,
+        quotaUrl: 'https://aistudio.google.com/usage',
+      },
       folders,
       recentHistory: upcoming,
       githubConfigured: Boolean(process.env.GITHUB_TOKEN && process.env.GITHUB_OWNER && process.env.GITHUB_REPO),

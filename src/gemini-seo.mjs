@@ -182,7 +182,11 @@ async function callGeminiWithFallback(apiKey, parts) {
         const genJson = await genRes.json();
         const rawText = genJson.candidates?.[0]?.content?.parts?.[0]?.text;
         if (rawText) {
-          return parseGeminiJson(rawText);
+          const parsed = parseGeminiJson(rawText);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            parsed._usageTokens = Number(genJson.usageMetadata?.totalTokenCount || 0);
+          }
+          return parsed;
         }
         errors.push(`${model}: empty response`);
         break;
@@ -228,6 +232,7 @@ function buildSeoResult(parsed, fallbackTitle) {
     category: String(parsed.category || '22'),
     defaultLanguage: String(parsed.defaultLanguage || 'en'),
     localizations,
+    usageTokens: Number(parsed._usageTokens || 0),
   };
 }
 

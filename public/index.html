@@ -104,9 +104,12 @@
 <body>
   <div class="wrap">
     <header>
-      <div>
-        <h1>YouTube Shorts Cloud Scheduler</h1>
-        <div class="sub">Google Drive Queue + Gemini AI Global SEO (8 Languages) + GitHub Actions + Vercel</div>
+      <div style="display:flex;align-items:center;gap:12px;">
+        <img src="/logo.png" alt="Channel Logo" style="width:48px;height:48px;border-radius:50%;object-fit:cover;border:1px solid var(--border);" onerror="this.style.display='none'" />
+        <div>
+          <h1>YouTube Shorts Cloud Scheduler</h1>
+          <div class="sub">Google Drive Queue + Gemini AI Global SEO (8 Languages) + GitHub Actions + Vercel</div>
+        </div>
       </div>
       <div id="driveLinkWrap"></div>
     </header>
@@ -123,6 +126,13 @@
       <div class="card">
         <div class="stat-label">Next Schedule Slot (IST)</div>
         <div class="stat-val" id="nextSlot" style="font-size:1.15rem;margin-top:12px;">—</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Gemini AI Usage (Today)</div>
+        <div class="stat-val" id="geminiUsage" style="font-size:1.15rem;margin-top:12px;">—</div>
+        <div class="sub" style="margin-top:4px;font-size:0.78rem;">
+          <a href="https://aistudio.google.com/usage" target="_blank" rel="noopener">Check Live Quota ↗</a>
+        </div>
       </div>
     </div>
 
@@ -163,6 +173,7 @@
     const pendingEl = document.getElementById('pendingCount');
     const uploadedEl = document.getElementById('uploadedCount');
     const nextSlotEl = document.getElementById('nextSlot');
+    const geminiUsageEl = document.getElementById('geminiUsage');
     const statusMsg = document.getElementById('statusMsg');
     const foldersWrap = document.getElementById('foldersWrap');
     const historyBody = document.getElementById('historyBody');
@@ -190,6 +201,12 @@
         pendingEl.textContent = data.pendingCount;
         uploadedEl.textContent = data.uploadedCount;
         nextSlotEl.textContent = formatIst(data.nextScheduleSlot);
+        if (data.geminiUsage) {
+          const used = data.geminiUsage.todayRequests || 0;
+          const limit = data.geminiUsage.dailyFreeLimitHint || 250;
+          const tok = data.geminiUsage.trackedTokens ? ` (${data.geminiUsage.trackedTokens.toLocaleString()} tok)` : '';
+          geminiUsageEl.textContent = `${used} / ~${limit} reqs${tok}`;
+        }
         driveLinkWrap.innerHTML = `<a href="${data.queueFolderUrl}" target="_blank" rel="noopener">Open Drive Queue Folder ↗</a>`;
 
         pinInput.style.display = data.pinRequired ? 'inline-block' : 'none';
