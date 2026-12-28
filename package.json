@@ -6,7 +6,8 @@
   "scripts": {
     "auth": "node src/auth-setup.mjs",
     "run": "node src/run-batch.mjs",
-    "status": "node src/status-cli.mjs"
+    "status": "node src/status-cli.mjs",
+    "fix-titles": "node src/fix-scheduled-titles.mjs"
   },
   "dependencies": {
     "googleapis": "^171.0.0"

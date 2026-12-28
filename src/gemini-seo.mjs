@@ -165,6 +165,71 @@ async function callGeminiWithFallback(apiKey, parts) {
   throw lastErr || new Error('All Gemini models failed');
 }
 
+function buildSeoResult(parsed, fallbackTitle) {
+  const localizations = {};
+  for (const lang of TARGET_LANGS) {
+    const entry = parsed.localizations?.[lang];
+    if (entry?.title) {
+      localizations[lang] = {
+        title: String(entry.title).slice(0, 100),
+        description: String(entry.description || '').slice(0, 5000),
+      };
+    }
+  }
+
+  return {
+    title: String(parsed.title || fallbackTitle).slice(0, 100),
+    description: String(parsed.description || '#shorts').slice(0, 5000),
+    tags: Array.isArray(parsed.tags)
+      ? parsed.tags.map((t) => String(t).trim().replace(/^#/, '')).filter(Boolean).slice(0, 15)
+      : ['shorts'],
+    category: String(parsed.category || '22'),
+    defaultLanguage: String(parsed.defaultLanguage || 'en'),
+    localizations,
+  };
+}
+
+export async function generateTextShortsSeo({ fileName, folderTopic, index, avoidTitles = [] }) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is required to generate SEO titles.');
+  }
+
+  const cleanTopic = cleanTopicName(folderTopic);
+  const recentAvoid = avoidTitles.slice(-25).map((t) => `- ${t}`).join('\n');
+  const prompt = `You are a YouTube Shorts SEO & viral organic growth strategist.
+Generate a completely UNIQUE, high-CTR YouTube Shorts title, description, tags, and 8-language localizations.
+Video niche/topic: "${cleanTopic}" (file: "${fileName}", item #${index}).
+Rules:
+- Title MUST be 45-70 characters, strong curiosity/emotional/value hook, ending with "#shorts" and 1 relevant niche hashtag.
+- NEVER use generic patterns like "Moment #", "1 To 100", or "#1to100".
+- Title MUST be completely different from these already-used titles:
+${recentAvoid || '(none)'}
+- Description: 2 engaging keyword-rich lines + subscribe CTA + 3 to 5 relevant trending hashtags.
+- Tags: 10 to 15 high-search SEO keywords (no #).
+Return ONLY valid JSON:
+{
+  "title": "Unique curiosity-driven English title <= 70 chars ending with #shorts #niche",
+  "description": "2-line keyword-rich hook + CTA + 3 to 5 hashtags",
+  "tags": ["10 to 15 high-search SEO keywords without #"],
+  "category": "YouTube categoryId string: 28 (Science & Tech), 27 (Education), 24 (Entertainment), 22 (People & Blogs), or 10 (Music)",
+  "defaultLanguage": "en",
+  "localizations": {
+    "es": { "title": "<= 85 chars Spanish title with #shorts", "description": "Spanish description + hashtags" },
+    "hi": { "title": "<= 85 chars Hindi title with #shorts", "description": "Hindi description + hashtags" },
+    "pt": { "title": "<= 85 chars Portuguese title with #shorts", "description": "Portuguese description + hashtags" },
+    "fr": { "title": "<= 85 chars French title with #shorts", "description": "French description + hashtags" },
+    "ar": { "title": "<= 85 chars Arabic title with #shorts", "description": "Arabic description + hashtags" },
+    "id": { "title": "<= 85 chars Indonesian title with #shorts", "description": "Indonesian description + hashtags" },
+    "de": { "title": "<= 85 chars German title with #shorts", "description": "German description + hashtags" },
+    "ja": { "title": "<= 85 chars Japanese title with #shorts", "description": "Japanese description + hashtags" }
+  }
+}`;
+
+  const parsed = await callGeminiWithFallback(apiKey, [{ text: prompt }]);
+  return buildSeoResult(parsed, buildFallbackMetadata(fileName, folderTopic, index).title);
+}
+
 export async function generateGlobalShortsSeo({ filePath, mimeType, fileName, folderTopic, index }) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
@@ -206,27 +271,7 @@ Return ONLY valid JSON matching this schema:
       { text: seoPrompt },
     ]);
 
-    const localizations = {};
-    for (const lang of TARGET_LANGS) {
-      const entry = parsed.localizations?.[lang];
-      if (entry?.title) {
-        localizations[lang] = {
-          title: String(entry.title).slice(0, 100),
-          description: String(entry.description || '').slice(0, 5000),
-        };
-      }
-    }
-
-    return {
-      title: String(parsed.title || buildFallbackMetadata(fileName, folderTopic, index).title).slice(0, 100),
-      description: String(parsed.description || '#shorts').slice(0, 5000),
-      tags: Array.isArray(parsed.tags)
-        ? parsed.tags.map((t) => String(t).trim().replace(/^#/, '')).filter(Boolean).slice(0, 15)
-        : ['shorts'],
-      category: String(parsed.category || '22'),
-      defaultLanguage: String(parsed.defaultLanguage || 'en'),
-      localizations,
-    };
+    return buildSeoResult(parsed, buildFallbackMetadata(fileName, folderTopic, index).title);
   } catch (err) {
     console.error(`Gemini video SEO error for ${fileName}:`, err.message);
     return buildFallbackMetadata(fileName, folderTopic, index);
