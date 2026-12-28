@@ -15,7 +15,7 @@ import {
 } from './drive-queue.mjs';
 import { generateGlobalShortsSeo } from './gemini-seo.mjs';
 import { applyLogoWatermark, splitLongVideoIntoShorts } from './video-processor.mjs';
-import { uploadScheduledShort } from './youtube-upload.mjs';
+import { assignVideoToTopicPlaylist, uploadScheduledShort } from './youtube-upload.mjs';
 
 const logoPath = path.join(process.cwd(), 'logo', 'logo.png');
 const batchSize = Math.max(1, Number(process.env.BATCH_SIZE || 5));
@@ -57,6 +57,7 @@ if (pending.length === 0) {
 }
 
 const folderCache = new Map();
+const playlistCache = new Map();
 const results = [];
 let quotaHit = false;
 
@@ -120,6 +121,16 @@ for (const item of pending) {
           seo,
           publishAt: scheduledFor,
         });
+
+        const playlistInfo = await assignVideoToTopicPlaylist(
+          auth,
+          uploaded.videoId,
+          item.folderTopic,
+          playlistCache
+        );
+        if (playlistInfo) {
+          console.log(`[${index}] Added to playlist: ${playlistInfo.title}`);
+        }
 
         const record = {
           index,

@@ -14,7 +14,7 @@ const GEMINI_MODELS = Array.from(
 );
 const TARGET_LANGS = ['es', 'hi', 'pt', 'fr', 'ar', 'id', 'de', 'ja'];
 
-function cleanTopicName(folderTopic) {
+export function cleanTopicName(folderTopic) {
   const raw = (folderTopic || 'Shorts')
     .split(/[\\/]/)
     .filter(Boolean)
