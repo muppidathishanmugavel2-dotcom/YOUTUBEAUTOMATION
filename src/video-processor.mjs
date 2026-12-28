@@ -1,0 +1,141 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+const CLIP_SECONDS = 58;
+const MAX_SHORT_SECONDS = 60.5;
+const MIN_TRAILING_SECONDS = 5;
+
+export async function probeVideo(filePath) {
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'stream=width,height:format=duration',
+        '-of',
+        'json',
+        filePath,
+      ],
+      { timeout: 30000 }
+    );
+    const parsed = JSON.parse(stdout);
+    const stream = parsed.streams?.[0] || {};
+    const duration = Number(parsed.format?.duration || 0);
+    return {
+      duration,
+      width: Number(stream.width || 0),
+      height: Number(stream.height || 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function splitLongVideoIntoShorts(inputPath, outDir, originalName) {
+  const info = await probeVideo(inputPath);
+  if (!info || info.duration <= MAX_SHORT_SECONDS) {
+    return null;
+  }
+
+  fs.mkdirSync(outDir, { recursive: true });
+  const ext = path.extname(originalName) || '.mp4';
+  const stem = path.basename(originalName, ext).replace(/[^a-zA-Z0-9._-]+/g, '_');
+  const isHorizontal = info.width > 0 && info.height > 0 && info.width > info.height;
+
+  const segments = [];
+  for (let start = 0; start < info.duration; start += CLIP_SECONDS) {
+    const remaining = info.duration - start;
+    if (remaining < MIN_TRAILING_SECONDS && segments.length > 0) break;
+    segments.push({ start, duration: Math.min(CLIP_SECONDS, remaining) });
+  }
+
+  const clips = [];
+  for (let i = 0; i < segments.length; i += 1) {
+    const partNum = i + 1;
+    const partLabel = `${String(partNum).padStart(2, '0')}_of_${String(segments.length).padStart(2, '0')}`;
+    const clipName = `${stem}_part_${partLabel}.mp4`;
+    const clipPath = path.join(outDir, clipName);
+    const { start, duration } = segments[i];
+
+    const args = [
+      '-y',
+      '-ss',
+      String(start),
+      '-i',
+      inputPath,
+      '-t',
+      String(duration),
+    ];
+
+    if (isHorizontal) {
+      // Convert 16:9 horizontal long video into 9:16 vertical Short with blurred background
+      args.push(
+        '-filter_complex',
+        '[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg];' +
+          '[0:v]scale=1080:-2:force_original_aspect_ratio=decrease[fg];' +
+          '[bg][fg]overlay=(W-w)/2:(H-h)/2'
+      );
+    }
+
+    args.push(
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '22',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-movflags',
+      '+faststart',
+      clipPath
+    );
+
+    await execFileAsync('ffmpeg', args, { timeout: 180000 });
+    clips.push({ filePath: clipPath, name: clipName, partNumber: partNum, totalParts: segments.length });
+  }
+
+  return clips;
+}
+
+export async function applyLogoWatermark(inputPath, outputPath, logoPath) {
+  if (!logoPath || !fs.existsSync(logoPath)) return inputPath;
+  try {
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        inputPath,
+        '-i',
+        logoPath,
+        '-filter_complex',
+        '[1:v]scale=110:-1,format=rgba,colorchannelmixer=aa=0.88[wm];[0:v][wm]overlay=W-w-28:28',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '22',
+        '-c:a',
+        'copy',
+        outputPath,
+      ],
+      { timeout: 120000 }
+    );
+    return fs.existsSync(outputPath) ? outputPath : inputPath;
+  } catch (err) {
+    console.warn('Logo watermark skipped (ffmpeg unavailable or failed):', err.message);
+    return inputPath;
+  }
+}

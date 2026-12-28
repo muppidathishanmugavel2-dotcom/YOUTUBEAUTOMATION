@@ -188,6 +188,23 @@ export async function downloadDriveFile(drive, fileId, destPath) {
   });
 }
 
+export async function uploadClipToDriveQueue(drive, parentId, filePath, fileName) {
+  const res = await drive.files.create({
+    requestBody: {
+      name: fileName,
+      parents: [parentId],
+      mimeType: 'video/mp4',
+    },
+    media: {
+      mimeType: 'video/mp4',
+      body: fs.createReadStream(filePath),
+    },
+    fields: 'id, name',
+    supportsAllDrives: true,
+  });
+  return res.data;
+}
+
 export async function deleteOrMoveUploadedDriveFile(
   drive,
   fileId,

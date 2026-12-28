@@ -1,8 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { formatGoogleAuthError, getAuthClientFromEnvOrFile } from './google-auth.mjs';
 import {
   deleteOrMoveUploadedDriveFile,
@@ -13,45 +11,13 @@ import {
   listPendingDriveVideos,
   readDriveHistory,
   saveDriveHistory,
+  uploadClipToDriveQueue,
 } from './drive-queue.mjs';
 import { generateGlobalShortsSeo } from './gemini-seo.mjs';
+import { applyLogoWatermark, splitLongVideoIntoShorts } from './video-processor.mjs';
 import { uploadScheduledShort } from './youtube-upload.mjs';
 
-const execFileAsync = promisify(execFile);
 const logoPath = path.join(process.cwd(), 'logo', 'logo.png');
-
-async function applyLogoWatermark(inputPath, outputPath) {
-  if (!fs.existsSync(logoPath)) return inputPath;
-  try {
-    await execFileAsync(
-      'ffmpeg',
-      [
-        '-y',
-        '-i',
-        inputPath,
-        '-i',
-        logoPath,
-        '-filter_complex',
-        '[1:v]scale=110:-1,format=rgba,colorchannelmixer=aa=0.88[wm];[0:v][wm]overlay=W-w-28:28',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'veryfast',
-        '-crf',
-        '22',
-        '-c:a',
-        'copy',
-        outputPath,
-      ],
-      { timeout: 120000 }
-    );
-    return fs.existsSync(outputPath) ? outputPath : inputPath;
-  } catch (err) {
-    console.warn('Logo watermark skipped (ffmpeg unavailable or failed):', err.message);
-    return inputPath;
-  }
-}
-
 const batchSize = Math.max(1, Number(process.env.BATCH_SIZE || 5));
 const videosPerDay = Math.max(1, Number(process.env.VIDEOS_PER_DAY || 5));
 
@@ -73,6 +39,7 @@ try {
   console.error('Initialization failed:', formatGoogleAuthError(err));
   process.exit(1);
 }
+
 console.log(
   JSON.stringify({
     queueFolderId,
@@ -91,77 +58,139 @@ if (pending.length === 0) {
 
 const folderCache = new Map();
 const results = [];
+let quotaHit = false;
 
 for (const item of pending) {
-  const index = history.length + 1;
-  const scheduledFor = getNextScheduleSlot(history, videosPerDay, true);
-  const tmpFile = path.join(os.tmpdir(), `short_${item.id}_${Date.now()}.mp4`);
-  const brandedFile = path.join(os.tmpdir(), `short_${item.id}_${Date.now()}_logo.mp4`);
+  if (results.length >= batchSize || quotaHit) break;
+
+  const stamp = `${item.id}_${Date.now()}`;
+  const tmpFile = path.join(os.tmpdir(), `short_${stamp}.mp4`);
+  const clipDir = path.join(os.tmpdir(), `clips_${stamp}`);
+  const tempFilesToClean = [tmpFile];
 
   try {
-    console.log(`\n[${index}] Downloading from Drive: ${item.relativePath}`);
+    console.log(`\nDownloading from Drive: ${item.relativePath}`);
     await downloadDriveFile(drive, item.id, tmpFile);
 
-    console.log(`[${index}] Generating global SEO + 8-language translations via Gemini...`);
-    const seo = await generateGlobalShortsSeo({
-      filePath: tmpFile,
-      mimeType: item.mimeType,
-      fileName: item.name,
-      folderTopic: item.folderTopic,
-      index,
-    });
-
-    const uploadPath = await applyLogoWatermark(tmpFile, brandedFile);
-    if (uploadPath === brandedFile) {
-      console.log(`[${index}] Applied channel logo watermark.`);
+    let clips = null;
+    try {
+      clips = await splitLongVideoIntoShorts(tmpFile, clipDir, item.name);
+      if (clips) {
+        console.log(`Long video (>60s) split into ${clips.length} Shorts clips.`);
+      }
+    } catch (splitErr) {
+      console.warn(`Video split skipped for ${item.name}:`, splitErr.message);
     }
 
-    console.log(`[${index}] Uploading to YouTube scheduled for ${scheduledFor}: ${seo.title}`);
-    const uploaded = await uploadScheduledShort(auth, {
-      filePath: uploadPath,
-      seo,
-      publishAt: scheduledFor,
-    });
+    const workItems = clips || [{ filePath: tmpFile, name: item.name }];
+    let uploadedAllFromItem = true;
+    let nextClipIdx = 0;
 
-    const driveResult = await deleteOrMoveUploadedDriveFile(
-      drive,
-      item.id,
-      item.parentId,
-      uploadedFolderId,
-      item.folderTopic,
-      folderCache
-    );
-    console.log(`[${index}] Drive cleanup: ${driveResult}`);
+    for (let c = 0; c < workItems.length; c += 1) {
+      if (results.length >= batchSize || quotaHit) {
+        uploadedAllFromItem = false;
+        nextClipIdx = c;
+        break;
+      }
 
-    const record = {
-      index,
-      fileName: item.name,
-      folderTopic: item.folderTopic,
-      driveFileId: item.id,
-      title: uploaded.title,
-      youtubeUrl: uploaded.url,
-      scheduledFor,
-      languages: uploaded.languages,
-      geminiTokens: seo.usageTokens || 0,
-      uploadedAt: new Date().toISOString(),
-    };
-    history.push(record);
-    historyFileId = await saveDriveHistory(drive, uploadedFolderId, historyFileId, history);
-    results.push(record);
-    console.log(`[${index}] Scheduled OK -> ${uploaded.url}`);
-  } catch (err) {
-    const msg = err?.message || String(err);
-    console.error(`[${index}] Upload error for ${item.name}: ${msg}`);
-    if (/quotaExceeded|uploadLimitExceeded|rateLimitExceeded/i.test(msg)) {
-      console.log('Hit YouTube daily upload/quota limit. Stopping cleanly until tomorrow.');
-      break;
+      const clip = workItems[c];
+      const index = history.length + 1;
+      const scheduledFor = getNextScheduleSlot(history, videosPerDay, true);
+      const brandedFile = path.join(os.tmpdir(), `branded_${stamp}_${c}.mp4`);
+      tempFilesToClean.push(brandedFile);
+
+      try {
+        console.log(`[${index}] Generating global SEO + 8-language translations via Gemini (${clip.name})...`);
+        const seo = await generateGlobalShortsSeo({
+          filePath: clip.filePath,
+          mimeType: 'video/mp4',
+          fileName: clip.name,
+          folderTopic: item.folderTopic,
+          index,
+        });
+
+        const uploadPath = await applyLogoWatermark(clip.filePath, brandedFile, logoPath);
+        if (uploadPath === brandedFile) {
+          console.log(`[${index}] Applied channel logo watermark.`);
+        }
+
+        console.log(`[${index}] Uploading to YouTube scheduled for ${scheduledFor}: ${seo.title}`);
+        const uploaded = await uploadScheduledShort(auth, {
+          filePath: uploadPath,
+          seo,
+          publishAt: scheduledFor,
+        });
+
+        const record = {
+          index,
+          fileName: clip.name,
+          folderTopic: item.folderTopic,
+          driveFileId: item.id,
+          title: uploaded.title,
+          youtubeUrl: uploaded.url,
+          scheduledFor,
+          languages: uploaded.languages,
+          geminiTokens: seo.usageTokens || 0,
+          uploadedAt: new Date().toISOString(),
+        };
+        history.push(record);
+        historyFileId = await saveDriveHistory(drive, uploadedFolderId, historyFileId, history);
+        results.push(record);
+        console.log(`[${index}] Scheduled OK -> ${uploaded.url}`);
+      } catch (err) {
+        const msg = err?.message || String(err);
+        console.error(`[${index}] Upload error for ${clip.name}: ${msg}`);
+        uploadedAllFromItem = false;
+        nextClipIdx = c;
+        if (/quotaExceeded|uploadLimitExceeded|rateLimitExceeded/i.test(msg)) {
+          console.log('Hit YouTube daily upload/quota limit. Stopping cleanly until tomorrow.');
+          quotaHit = true;
+        }
+        break;
+      }
+    }
+
+    // If a long video was split and remaining clips couldn't be uploaded in this batch,
+    // save the remaining clips back into the Drive queue folder before deleting the original long video.
+    if (clips && !uploadedAllFromItem && nextClipIdx < workItems.length) {
+      let savedAllRemaining = true;
+      for (let r = nextClipIdx; r < workItems.length; r += 1) {
+        try {
+          await uploadClipToDriveQueue(drive, item.parentId, workItems[r].filePath, workItems[r].name);
+          console.log(`Queued remaining clip in Drive: ${workItems[r].name}`);
+        } catch (qErr) {
+          savedAllRemaining = false;
+          console.error(`Failed to save remaining clip ${workItems[r].name} to Drive:`, qErr.message);
+        }
+      }
+      if (savedAllRemaining) {
+        const driveResult = await deleteOrMoveUploadedDriveFile(
+          drive,
+          item.id,
+          item.parentId,
+          uploadedFolderId,
+          item.folderTopic,
+          folderCache
+        );
+        console.log(`Original long video Drive cleanup: ${driveResult}`);
+      }
+    } else if (uploadedAllFromItem) {
+      const driveResult = await deleteOrMoveUploadedDriveFile(
+        drive,
+        item.id,
+        item.parentId,
+        uploadedFolderId,
+        item.folderTopic,
+        folderCache
+      );
+      console.log(`Drive cleanup: ${driveResult}`);
     }
   } finally {
-    if (fs.existsSync(tmpFile)) {
-      fs.unlinkSync(tmpFile);
+    for (const f of tempFilesToClean) {
+      if (fs.existsSync(f)) fs.unlinkSync(f);
     }
-    if (fs.existsSync(brandedFile)) {
-      fs.unlinkSync(brandedFile);
+    if (fs.existsSync(clipDir)) {
+      fs.rmSync(clipDir, { recursive: true, force: true });
     }
   }
 }
