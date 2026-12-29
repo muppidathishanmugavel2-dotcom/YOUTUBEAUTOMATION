@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com';
+const GROQ_BASE = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
 const GEMINI_MODELS = Array.from(
   new Set(
     [
@@ -222,6 +224,44 @@ async function callGeminiWithFallback(apiKey, parts) {
   throw new Error(`All Gemini models failed -> ${errors.join(' | ')}`);
 }
 
+async function callGroqSeo(apiKey, prompt) {
+  const errors = [];
+  for (const model of GROQ_MODELS) {
+    const res = await fetch(GROQ_BASE, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(30000),
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        response_format: { type: 'json_object' },
+        temperature: 0.75,
+      }),
+    });
+
+    if (res.ok) {
+      const json = await res.json();
+      const rawText = json.choices?.[0]?.message?.content;
+      if (rawText) {
+        const parsed = parseGeminiJson(rawText);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          parsed._usageTokens = Number(json.usage?.total_tokens || 0);
+        }
+        return parsed;
+      }
+      errors.push(`${model}: empty response`);
+      continue;
+    }
+
+    const errText = await res.text();
+    errors.push(`${model} (${res.status}): ${errText.slice(0, 200)}`);
+  }
+  throw new Error(`All Groq models failed -> ${errors.join(' | ')}`);
+}
+
 function buildSeoResult(parsed, fallbackTitle) {
   const localizations = {};
   for (const lang of TARGET_LANGS) {
@@ -249,8 +289,9 @@ function buildSeoResult(parsed, fallbackTitle) {
 
 export async function generateTextShortsSeo({ fileName, folderTopic, index, avoidTitles = [] }) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is required to generate SEO titles.');
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (!apiKey && !groqKey) {
+    throw new Error('GEMINI_API_KEY or GROQ_API_KEY is required to generate SEO titles.');
   }
 
   const cleanTopic = cleanTopicName(folderTopic);
@@ -284,14 +325,26 @@ Return ONLY valid JSON:
   }
 }`;
 
-  const parsed = await callGeminiWithFallback(apiKey, [{ text: prompt }]);
+  let parsed;
+  if (apiKey) {
+    try {
+      parsed = await callGeminiWithFallback(apiKey, [{ text: prompt }]);
+    } catch (err) {
+      if (!groqKey) throw err;
+      console.warn(`Gemini text SEO failed (${err.message}); switching to Groq...`);
+      parsed = await callGroqSeo(groqKey, prompt);
+    }
+  } else {
+    parsed = await callGroqSeo(groqKey, prompt);
+  }
   return buildSeoResult(parsed, buildFallbackMetadata(fileName, folderTopic, index).title);
 }
 
 export async function generateBatchTextShortsSeo(items, avoidTitles = []) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is required to generate SEO titles.');
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (!apiKey && !groqKey) {
+    throw new Error('GEMINI_API_KEY or GROQ_API_KEY is required to generate SEO titles.');
   }
 
   const recentAvoid = avoidTitles.slice(-25).map((t) => `- ${t}`).join('\n');
@@ -310,7 +363,18 @@ Rules:
 ${recentAvoid || '(none)'}
 - Return ONLY valid JSON: { "items": [ { "index": <number>, "title": "...", "description": "2-line hook + CTA + 3-5 hashtags", "tags": ["10-15 keywords"], "category": "22", "defaultLanguage": "en", "localizations": { "es": {"title":"...","description":"..."}, "hi": {"title":"...","description":"..."}, "pt": {"title":"...","description":"..."}, "fr": {"title":"...","description":"..."}, "ar": {"title":"...","description":"..."}, "id": {"title":"...","description":"..."}, "de": {"title":"...","description":"..."}, "ja": {"title":"...","description":"..."} } } ] }`;
 
-  const parsed = await callGeminiWithFallback(apiKey, [{ text: prompt }]);
+  let parsed;
+  if (apiKey) {
+    try {
+      parsed = await callGeminiWithFallback(apiKey, [{ text: prompt }]);
+    } catch (err) {
+      if (!groqKey) throw err;
+      console.warn(`Gemini batch SEO failed (${err.message}); switching to Groq...`);
+      parsed = await callGroqSeo(groqKey, prompt);
+    }
+  } else {
+    parsed = await callGroqSeo(groqKey, prompt);
+  }
   const list = Array.isArray(parsed?.items) ? parsed.items : Array.isArray(parsed) ? parsed : [];
   const byIndex = new Map();
   for (const row of list) {
@@ -323,8 +387,9 @@ ${recentAvoid || '(none)'}
 
 export async function generateGlobalShortsSeo({ filePath, mimeType, fileName, folderTopic, index }) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    console.error('GEMINI_API_KEY not set in environment; using fallback metadata.');
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (!apiKey && !groqKey) {
+    console.error('Neither GEMINI_API_KEY nor GROQ_API_KEY is set; using fallback metadata.');
     return buildFallbackMetadata(fileName, folderTopic, index);
   }
 
@@ -355,20 +420,33 @@ Return ONLY valid JSON matching this schema:
 }`;
 
   let geminiFile = null;
-  try {
-    geminiFile = await uploadFileToGemini(apiKey, filePath, mimeType || 'video/mp4', fileName);
-    const parsed = await callGeminiWithFallback(apiKey, [
-      { file_data: { mime_type: geminiFile.mimeType || mimeType || 'video/mp4', file_uri: geminiFile.uri } },
-      { text: seoPrompt },
-    ]);
-
-    return buildSeoResult(parsed, buildFallbackMetadata(fileName, folderTopic, index).title);
-  } catch (err) {
-    console.error(`Gemini video SEO error for ${fileName}:`, err.message);
-    return buildFallbackMetadata(fileName, folderTopic, index);
-  } finally {
-    if (geminiFile?.name) {
-      await deleteGeminiFile(apiKey, geminiFile.name);
+  if (apiKey) {
+    try {
+      geminiFile = await uploadFileToGemini(apiKey, filePath, mimeType || 'video/mp4', fileName);
+      const parsed = await callGeminiWithFallback(apiKey, [
+        { file_data: { mime_type: geminiFile.mimeType || mimeType || 'video/mp4', file_uri: geminiFile.uri } },
+        { text: seoPrompt },
+      ]);
+      return buildSeoResult(parsed, buildFallbackMetadata(fileName, folderTopic, index).title);
+    } catch (err) {
+      console.error(`Gemini video SEO error for ${fileName}:`, err.message);
+    } finally {
+      if (geminiFile?.name) {
+        await deleteGeminiFile(apiKey, geminiFile.name);
+      }
     }
   }
+
+  if (groqKey) {
+    try {
+      console.log(`[${index}] Using Groq AI (free tier) for Shorts SEO...`);
+      const groqPrompt = `${seoPrompt}\n(Note: Analyze based on topic "${cleanTopic}", filename "${fileName}", and item #${index}; make the title completely unique.)`;
+      const parsed = await callGroqSeo(groqKey, groqPrompt);
+      return buildSeoResult(parsed, buildFallbackMetadata(fileName, folderTopic, index).title);
+    } catch (groqErr) {
+      console.error(`Groq SEO error for ${fileName}:`, groqErr.message);
+    }
+  }
+
+  return buildFallbackMetadata(fileName, folderTopic, index);
 }
