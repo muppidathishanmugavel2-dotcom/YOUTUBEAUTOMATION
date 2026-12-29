@@ -2,6 +2,20 @@ import fs from 'node:fs';
 import { google } from 'googleapis';
 import { cleanTopicName } from './gemini-seo.mjs';
 
+const DEFAULT_DISCLAIMER =
+  'Disclaimer: This video is shared for educational, informational, and motivational purposes only. ' +
+  'All rights, credits, and trademarks belong to their respective owners. No copyright infringement is intended.';
+
+export function appendSafetyDisclaimer(description) {
+  const base = String(description || '').trim();
+  const disclaimer = (process.env.YOUTUBE_DISCLAIMER || DEFAULT_DISCLAIMER).trim();
+  if (!disclaimer || base.toLowerCase().includes('disclaimer:')) {
+    return base.slice(0, 5000);
+  }
+  const combined = base ? `${base}\n\n---\n${disclaimer}` : disclaimer;
+  return combined.slice(0, 5000);
+}
+
 const DEFAULT_LOCATIONS = [
   { label: 'Mumbai, India', latitude: 19.076, longitude: 72.8777 },
   { label: 'New York, USA', latitude: 40.7128, longitude: -74.006 },
@@ -127,7 +141,7 @@ export async function uploadScheduledShort(auth, { filePath, seo, publishAt, ind
   const requestBody = {
     snippet: {
       title: seo.title.slice(0, 100),
-      description: seo.description,
+      description: appendSafetyDisclaimer(seo.description),
       tags: (seo.tags || ['shorts']).slice(0, 15),
       categoryId: String(seo.category || '22'),
       defaultLanguage: seo.defaultLanguage || 'en',

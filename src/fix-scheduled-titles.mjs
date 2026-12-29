@@ -2,7 +2,7 @@ import { google } from 'googleapis';
 import { formatGoogleAuthError, getAuthClientFromEnvOrFile } from './google-auth.mjs';
 import { getDriveClient, getDriveFolders, readDriveHistory, saveDriveHistory } from './drive-queue.mjs';
 import { generateBatchTextShortsSeo, generateTextShortsSeo } from './gemini-seo.mjs';
-import { pickUploadLocation } from './youtube-upload.mjs';
+import { appendSafetyDisclaimer, pickUploadLocation } from './youtube-upload.mjs';
 
 const FALLBACK_TITLE_RE =
   /Moment #\d+|#1to100|Truth Will Change Your Perspective|Before You Give Up|99% People Miss This|Habit That Changes Everything|Stop Scrolling & Hear This/i;
@@ -88,7 +88,7 @@ for (let i = 0; i < targets.length; i += BATCH_SIZE) {
         snippet: {
           ...currentVideo.snippet,
           title: seo.title.slice(0, 100),
-          description: seo.description,
+          description: appendSafetyDisclaimer(seo.description),
           tags: (seo.tags || ['shorts']).slice(0, 15),
           categoryId: String(seo.category || currentVideo.snippet?.categoryId || '22'),
           defaultLanguage: seo.defaultLanguage || 'en',
