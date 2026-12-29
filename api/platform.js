@@ -1,4 +1,5 @@
 import { getSetting, isDatabaseConfigured, logActivity, query, setSetting } from '../src/db/client.mjs';
+import { getDatabaseStorageStatus } from '../src/db/storage-guard.mjs';
 import { regenerateMetadataField } from '../src/services/ai-intelligence.mjs';
 
 export default async function handler(req, res) {
@@ -90,15 +91,22 @@ export default async function handler(req, res) {
       }
 
       if (view === 'settings') {
-        const [schedule, aiConfig, driveConfig, quality] = await Promise.all([
+        const [schedule, aiConfig, driveConfig, quality, storageSafety] = await Promise.all([
           getSetting('publishing_schedule', {}),
           getSetting('ai_config', {}),
           getSetting('drive_config', {}),
           getSetting('quality_thresholds', {}),
+          getDatabaseStorageStatus(),
         ]);
         return res.status(200).json({
           databaseConfigured: true,
-          settings: { publishing_schedule: schedule, ai_config: aiConfig, drive_config: driveConfig, quality_thresholds: quality },
+          settings: {
+            publishing_schedule: schedule,
+            ai_config: aiConfig,
+            drive_config: driveConfig,
+            quality_thresholds: quality,
+            storage_safety: storageSafety,
+          },
         });
       }
 
