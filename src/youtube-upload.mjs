@@ -17,7 +17,7 @@ const DEFAULT_LOCATIONS = [
   { label: 'Sydney, Australia', latitude: -33.8688, longitude: 151.2093 },
 ];
 
-function pickUploadLocation(index = 0) {
+export function pickUploadLocation(index = 0) {
   const custom = process.env.YOUTUBE_LOCATION?.trim();
   if (custom) {
     const lat = Number(process.env.YOUTUBE_LAT);

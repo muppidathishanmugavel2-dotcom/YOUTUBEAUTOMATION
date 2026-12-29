@@ -2,6 +2,7 @@ import { google } from 'googleapis';
 import { formatGoogleAuthError, getAuthClientFromEnvOrFile } from './google-auth.mjs';
 import { getDriveClient, getDriveFolders, readDriveHistory, saveDriveHistory } from './drive-queue.mjs';
 import { generateBatchTextShortsSeo, generateTextShortsSeo } from './gemini-seo.mjs';
+import { pickUploadLocation } from './youtube-upload.mjs';
 
 const FALLBACK_TITLE_RE =
   /Moment #\d+|#1to100|Truth Will Change Your Perspective|Before You Give Up|99% People Miss This|Habit That Changes Everything|Stop Scrolling & Hear This/i;
@@ -78,7 +79,8 @@ for (let i = 0; i < targets.length; i += BATCH_SIZE) {
         }));
 
       const hasLocalizations = seo.localizations && Object.keys(seo.localizations).length > 0;
-      const parts = ['snippet'];
+      const loc = pickUploadLocation(entry.index);
+      const parts = ['snippet', 'recordingDetails'];
       if (hasLocalizations) parts.push('localizations');
 
       const requestBody = {
@@ -91,6 +93,12 @@ for (let i = 0; i < targets.length; i += BATCH_SIZE) {
           categoryId: String(seo.category || currentVideo.snippet?.categoryId || '22'),
           defaultLanguage: seo.defaultLanguage || 'en',
           defaultAudioLanguage: seo.defaultLanguage || 'en',
+        },
+        recordingDetails: {
+          locationDescription: loc.label,
+          ...(loc.latitude != null && loc.longitude != null
+            ? { location: { latitude: loc.latitude, longitude: loc.longitude } }
+            : {}),
         },
       };
       if (hasLocalizations) {
