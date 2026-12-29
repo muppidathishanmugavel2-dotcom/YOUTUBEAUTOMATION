@@ -6,3 +6,5 @@ client_secret*.json
 token.json
 tmp/
 .vercel/
+.vercel
+.env*

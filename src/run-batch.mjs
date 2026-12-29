@@ -18,6 +18,7 @@ import { applyLogoWatermark, generateBrandedThumbnail, splitLongVideoIntoShorts 
 import { assignVideoToTopicPlaylist, setVideoThumbnail, uploadScheduledShort } from './youtube-upload.mjs';
 
 const logoPath = path.join(process.cwd(), 'logo', 'logo.png');
+const dryRun = process.env.DRY_RUN === 'true';
 const batchSize = Math.max(1, Number(process.env.BATCH_SIZE || 5));
 const videosPerDay = Math.max(1, Number(process.env.VIDEOS_PER_DAY || 5));
 
@@ -114,6 +115,12 @@ for (const item of pending) {
         const uploadPath = await applyLogoWatermark(clip.filePath, brandedFile, logoPath);
         if (uploadPath === brandedFile) {
           console.log(`[${index}] Applied channel logo watermark.`);
+        }
+
+        if (dryRun) {
+          console.log(`[${index}] DRY_RUN=true -> Skipping live YouTube upload for "${seo.title}"`);
+          results.push({ index, fileName: clip.name, title: seo.title, scheduledFor, dryRun: true });
+          continue;
         }
 
         console.log(`[${index}] Uploading to YouTube scheduled for ${scheduledFor}: ${seo.title}`);

@@ -164,7 +164,7 @@ async function discoverFlashModels(apiKey) {
   }
 }
 
-async function callGeminiWithFallback(apiKey, parts) {
+export async function callGeminiWithFallback(apiKey, parts) {
   const errors = [];
   const tried = new Set();
   const candidates = [...GEMINI_MODELS];
@@ -224,7 +224,7 @@ async function callGeminiWithFallback(apiKey, parts) {
   throw new Error(`All Gemini models failed -> ${errors.join(' | ')}`);
 }
 
-async function callGroqSeo(apiKey, prompt) {
+export async function callGroqSeo(apiKey, prompt) {
   const errors = [];
   for (const model of GROQ_MODELS) {
     const res = await fetch(GROQ_BASE, {

@@ -7,10 +7,15 @@
     "auth": "node src/auth-setup.mjs",
     "run": "node src/run-batch.mjs",
     "status": "node src/status-cli.mjs",
-    "fix-titles": "node src/fix-scheduled-titles.mjs"
+    "fix-titles": "node src/fix-scheduled-titles.mjs",
+    "migrate": "node src/db/migrate.mjs",
+    "import-history": "node src/db/import-history.mjs",
+    "sync": "node src/worker-sync.mjs",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "googleapis": "^171.0.0"
+    "googleapis": "^171.0.0",
+    "pg": "^8.23.1"
   },
   "engines": {
     "node": ">=20"

@@ -105,6 +105,31 @@
       border-radius: 8px;
       font-size: 0.85rem;
     }
+    .nav-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+    }
+    .tab-btn {
+      background: var(--card);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 7px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.86rem;
+      font-weight: 500;
+    }
+    .tab-btn.active {
+      background: var(--accent2);
+      border-color: var(--accent2);
+      color: #fff;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
   </style>
 </head>
 <body>
@@ -122,6 +147,17 @@
         <div id="driveLinkWrap"></div>
       </div>
     </header>
+
+    <nav class="nav-tabs" id="navTabs">
+      <button class="tab-btn active" data-tab="overview">Overview</button>
+      <button class="tab-btn" data-tab="library">Video Library</button>
+      <button class="tab-btn" data-tab="analytics">Analytics &amp; Insights</button>
+      <button class="tab-btn" data-tab="playlists">Playlists &amp; Taxonomy</button>
+      <button class="tab-btn" data-tab="settings">Settings</button>
+      <button class="tab-btn" data-tab="logs">Activity Logs</button>
+    </nav>
+
+    <section id="tab-overview" class="tab-panel active">
 
     <div class="grid">
       <div class="card">
@@ -186,6 +222,50 @@
         </table>
       </div>
     </div>
+    </section>
+
+    <section id="tab-library" class="tab-panel">
+      <div class="card">
+        <div class="controls">
+          <input id="libSearch" type="text" placeholder="Search filename or topic..." style="flex:1;min-width:200px;" />
+          <select id="libType" style="background:#0e1422;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:9px 12px;">
+            <option value="">All Formats</option>
+            <option value="short">Shorts</option>
+            <option value="long_form">Long-form</option>
+          </select>
+          <button id="libRefreshBtn" class="secondary">Search</button>
+        </div>
+        <div id="libContent" class="sub">Loading video library...</div>
+      </div>
+    </section>
+
+    <section id="tab-analytics" class="tab-panel">
+      <div class="card">
+        <h2 style="font-size:1.05rem;margin-bottom:10px;">YouTube Analytics &amp; AI Insights</h2>
+        <div id="analyticsContent" class="sub">Loading analytics...</div>
+      </div>
+    </section>
+
+    <section id="tab-playlists" class="tab-panel">
+      <div class="card">
+        <h2 style="font-size:1.05rem;margin-bottom:10px;">Smart Playlists &amp; Topic Taxonomy</h2>
+        <div id="playlistsContent" class="sub">Loading playlists...</div>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="tab-panel">
+      <div class="card">
+        <h2 style="font-size:1.05rem;margin-bottom:10px;">Platform Settings</h2>
+        <div id="settingsContent" class="sub">Loading settings...</div>
+      </div>
+    </section>
+
+    <section id="tab-logs" class="tab-panel">
+      <div class="card">
+        <h2 style="font-size:1.05rem;margin-bottom:10px;">Activity Logs</h2>
+        <div id="logsContent" class="sub">Loading activity logs...</div>
+      </div>
+    </section>
   </div>
 
   <script>
@@ -321,6 +401,89 @@
       deferredPrompt = null;
       installBtn.style.display = 'none';
     });
+
+    // Extended Platform Tabs
+    async function loadPlatformTab(tab) {
+      const targetMap = {
+        library: document.getElementById('libContent'),
+        analytics: document.getElementById('analyticsContent'),
+        playlists: document.getElementById('playlistsContent'),
+        settings: document.getElementById('settingsContent'),
+        logs: document.getElementById('logsContent'),
+      };
+      const el = targetMap[tab];
+      if (!el) return;
+      el.textContent = 'Loading...';
+      try {
+        const params = new URLSearchParams({ view: tab });
+        if (tab === 'library') {
+          const q = document.getElementById('libSearch')?.value?.trim();
+          const t = document.getElementById('libType')?.value;
+          if (q) params.set('q', q);
+          if (t) params.set('type', t);
+        }
+        const res = await fetch('/api/platform?' + params.toString());
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to load');
+        if (!data.databaseConfigured) {
+          el.innerHTML = `<div class="msg">${data.message}</div>`;
+          return;
+        }
+        if (tab === 'library') {
+          if (!data.items?.length) {
+            el.textContent = 'No videos indexed in Supabase yet. Run `npm run sync` or `npm run import-history`.';
+            return;
+          }
+          el.innerHTML = `<table><thead><tr><th>File</th><th>Type</th><th>Topic</th><th>Status</th><th>Score</th><th>SEO Title</th></tr></thead><tbody>${data.items
+            .map(
+              (v) =>
+                `<tr><td>${v.file_name}${v.is_duplicate ? ' <span class="pill" style="background:rgba(239,68,68,.2);color:#f87171;">DUP</span>' : ''}</td><td>${v.video_type}</td><td>${v.topic || '-'}</td><td>${v.processing_status}</td><td>${v.quality_score ?? 0}</td><td>${v.seo_title || '-'}</td></tr>`
+            )
+            .join('')}</tbody></table>`;
+        } else if (tab === 'analytics') {
+          const insHtml = (data.insights || []).length
+            ? `<ul>${data.insights.map((i) => `<li style="margin:6px 0;"><b>${i.insight_type}:</b> ${i.insight}</li>`).join('')}</ul>`
+            : '<p class="sub">No AI insights generated yet (needs Analytics sync + sufficient views).</p>';
+          const dailyHtml = (data.daily || []).length
+            ? `<table><thead><tr><th>Date</th><th>Views</th><th>Watch Min</th><th>Avg %</th><th>Subs +</th></tr></thead><tbody>${data.daily
+                .slice(0, 14)
+                .map(
+                  (d) =>
+                    `<tr><td>${String(d.report_date).slice(0, 10)}</td><td>${d.views}</td><td>${d.estimated_minutes_watched ?? '-'}</td><td>${d.average_view_percentage ?? '-'}</td><td>${d.subscribers_gained ?? 0}</td></tr>`
+                )
+                .join('')}</tbody></table>`
+            : '<p class="sub">No daily YouTube Analytics snapshots synced yet.</p>';
+          el.innerHTML = `<h3 style="font-size:0.95rem;margin-bottom:8px;">AI Insights</h3>${insHtml}<h3 style="font-size:0.95rem;margin:16px 0 8px;">Daily Channel Metrics</h3>${dailyHtml}`;
+        } else if (tab === 'playlists') {
+          const tax = (data.taxonomy || []).map((t) => `<span class="folder-chip">${t.name}</span>`).join('');
+          const pls = (data.playlists || []).map((p) => `<div style="padding:6px 0;border-bottom:1px solid var(--border);">${p.title} (${p.youtube_playlist_id || 'local'})</div>`).join('');
+          el.innerHTML = `<h3 style="font-size:0.95rem;margin-bottom:8px;">Topic Taxonomy</h3><div class="folders">${tax || 'None'}</div><h3 style="font-size:0.95rem;margin:16px 0 8px;">Playlists</h3>${pls || '<p class="sub">No playlists synced yet.</p>'}`;
+        } else if (tab === 'settings') {
+          el.innerHTML = `<pre style="white-space:pre-wrap;font-size:0.85rem;background:#0e1422;padding:12px;border-radius:8px;border:1px solid var(--border);">${JSON.stringify(data.settings, null, 2)}</pre>`;
+        } else if (tab === 'logs') {
+          el.innerHTML = (data.logs || []).length
+            ? `<table><thead><tr><th>Time</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead><tbody>${data.logs
+                .map(
+                  (l) =>
+                    `<tr><td>${new Date(l.created_at).toLocaleString()}</td><td>${l.action}</td><td>${l.entity_type || '-'}</td><td><code>${JSON.stringify(l.details || {}).slice(0, 100)}</code></td></tr>`
+                )
+                .join('')}</tbody></table>`
+            : '<p class="sub">No activity logs yet.</p>';
+        }
+      } catch (err) {
+        el.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    document.getElementById('navTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('.tab-btn');
+      if (!btn) return;
+      const tab = btn.dataset.tab;
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
+      if (tab !== 'overview') loadPlatformTab(tab);
+    });
+    document.getElementById('libRefreshBtn')?.addEventListener('click', () => loadPlatformTab('library'));
   </script>
 </body>
 </html>
