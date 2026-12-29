@@ -23,11 +23,15 @@ export function cleanTopicName(folderTopic) {
     .pop()
     ?.replace(/\d{4}-\d{2}-\d{2}T[\d:]+Z.*/i, '')
     .replace(/\b\d+\s*(to|-)\s*\d+\b/gi, '')
+    .replace(/\b\d+\+\s*/g, '')
     .replace(/^\d+\s+/, '')
     .replace(/[-_]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return raw || 'Daily Motivation';
+  if (!raw || /^(reels?|shorts?|videos?)$/i.test(raw)) {
+    return 'Daily Motivation';
+  }
+  return raw;
 }
 
 function buildFallbackMetadata(fileName, folderTopic, index) {
@@ -227,37 +231,44 @@ export async function callGeminiWithFallback(apiKey, parts) {
 export async function callGroqSeo(apiKey, prompt) {
   const errors = [];
   for (const model of GROQ_MODELS) {
-    const res = await fetch(GROQ_BASE, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      signal: AbortSignal.timeout(30000),
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        response_format: { type: 'json_object' },
-        temperature: 0.75,
-      }),
-    });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const res = await fetch(GROQ_BASE, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(30000),
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content: prompt }],
+          response_format: { type: 'json_object' },
+          temperature: 0.75,
+        }),
+      });
 
-    if (res.ok) {
-      const json = await res.json();
-      const rawText = json.choices?.[0]?.message?.content;
-      if (rawText) {
-        const parsed = parseGeminiJson(rawText);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          parsed._usageTokens = Number(json.usage?.total_tokens || 0);
+      if (res.ok) {
+        const json = await res.json();
+        const rawText = json.choices?.[0]?.message?.content;
+        if (rawText) {
+          const parsed = parseGeminiJson(rawText);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            parsed._usageTokens = Number(json.usage?.total_tokens || 0);
+          }
+          return parsed;
         }
-        return parsed;
+        errors.push(`${model}: empty response`);
+        break;
       }
-      errors.push(`${model}: empty response`);
-      continue;
-    }
 
-    const errText = await res.text();
-    errors.push(`${model} (${res.status}): ${errText.slice(0, 200)}`);
+      const errText = await res.text();
+      errors.push(`${model} (${res.status}): ${errText.slice(0, 200)}`);
+      if (res.status === 429 || res.status >= 500) {
+        await new Promise((r) => setTimeout(r, 2500));
+        continue;
+      }
+      break;
+    }
   }
   throw new Error(`All Groq models failed -> ${errors.join(' | ')}`);
 }
