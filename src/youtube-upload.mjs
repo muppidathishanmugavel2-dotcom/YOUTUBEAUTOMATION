@@ -32,6 +32,27 @@ export function pickUploadLocation(index = 0) {
   return DEFAULT_LOCATIONS[idx];
 }
 
+export async function setVideoThumbnail(auth, videoId, thumbPath) {
+  if (!thumbPath || !fs.existsSync(thumbPath)) return false;
+  const youtube = google.youtube({ version: 'v3', auth });
+  try {
+    await youtube.thumbnails.set({
+      videoId,
+      media: {
+        mimeType: 'image/jpeg',
+        body: fs.createReadStream(thumbPath),
+      },
+    });
+    return true;
+  } catch (err) {
+    console.warn(
+      `Thumbnail upload skipped for ${videoId} (ensure YouTube Intermediate Features / phone verification is enabled):`,
+      err.message
+    );
+    return false;
+  }
+}
+
 export async function assignVideoToTopicPlaylist(auth, videoId, folderTopic, playlistCache = new Map()) {
   const title = cleanTopicName(folderTopic).slice(0, 150);
   const key = title.toLowerCase();

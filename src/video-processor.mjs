@@ -139,3 +139,25 @@ export async function applyLogoWatermark(inputPath, outputPath, logoPath) {
     return inputPath;
   }
 }
+
+export async function generateBrandedThumbnail(inputPath, outputPath, logoPath) {
+  try {
+    const args = ['-y', '-ss', '2', '-i', inputPath];
+    if (logoPath && fs.existsSync(logoPath)) {
+      args.push(
+        '-i',
+        logoPath,
+        '-filter_complex',
+        '[0:v]scale=1080:-2[base];[1:v]scale=140:-1[wm];[base][wm]overlay=W-w-32:32'
+      );
+    } else {
+      args.push('-vf', 'scale=1080:-2');
+    }
+    args.push('-frames:v', '1', '-q:v', '3', outputPath);
+    await execFileAsync('ffmpeg', args, { timeout: 30000 });
+    return fs.existsSync(outputPath) ? outputPath : null;
+  } catch (err) {
+    console.warn('Thumbnail generation skipped:', err.message);
+    return null;
+  }
+}

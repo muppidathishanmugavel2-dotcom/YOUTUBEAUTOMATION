@@ -14,8 +14,8 @@ import {
   uploadClipToDriveQueue,
 } from './drive-queue.mjs';
 import { generateGlobalShortsSeo } from './gemini-seo.mjs';
-import { applyLogoWatermark, splitLongVideoIntoShorts } from './video-processor.mjs';
-import { assignVideoToTopicPlaylist, uploadScheduledShort } from './youtube-upload.mjs';
+import { applyLogoWatermark, generateBrandedThumbnail, splitLongVideoIntoShorts } from './video-processor.mjs';
+import { assignVideoToTopicPlaylist, setVideoThumbnail, uploadScheduledShort } from './youtube-upload.mjs';
 
 const logoPath = path.join(process.cwd(), 'logo', 'logo.png');
 const batchSize = Math.max(1, Number(process.env.BATCH_SIZE || 5));
@@ -98,7 +98,8 @@ for (const item of pending) {
       const index = history.length + 1;
       const scheduledFor = getNextScheduleSlot(history, videosPerDay, true);
       const brandedFile = path.join(os.tmpdir(), `branded_${stamp}_${c}.mp4`);
-      tempFilesToClean.push(brandedFile);
+      const thumbFile = path.join(os.tmpdir(), `thumb_${stamp}_${c}.jpg`);
+      tempFilesToClean.push(brandedFile, thumbFile);
 
       try {
         console.log(`[${index}] Generating global SEO + 8-language translations via Gemini (${clip.name})...`);
@@ -122,6 +123,11 @@ for (const item of pending) {
           publishAt: scheduledFor,
           index,
         });
+
+        const generatedThumb = await generateBrandedThumbnail(uploadPath, thumbFile, logoPath);
+        if (generatedThumb && (await setVideoThumbnail(auth, uploaded.videoId, generatedThumb))) {
+          console.log(`[${index}] Uploaded custom branded thumbnail.`);
+        }
 
         const playlistInfo = await assignVideoToTopicPlaylist(
           auth,
