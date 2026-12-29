@@ -34,7 +34,7 @@ try {
   drive = getDriveClient(auth);
   ({ queueFolderId, uploadedFolderId } = await getDriveFolders(drive));
   ({ fileId: historyFileId, entries: history } = await readDriveHistory(drive, uploadedFolderId));
-  pending = await listPendingDriveVideos(drive, queueFolderId, batchSize);
+  pending = await listPendingDriveVideos(drive, queueFolderId, batchSize, true);
 } catch (err) {
   console.error('Initialization failed:', formatGoogleAuthError(err));
   process.exit(1);

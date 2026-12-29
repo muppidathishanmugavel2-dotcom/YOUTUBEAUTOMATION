@@ -97,11 +97,20 @@ export async function getDriveFolders(drive) {
   return { queueFolderId, uploadedFolderId };
 }
 
-export async function listPendingDriveVideos(drive, queueFolderId, maxResults = Infinity) {
+function shuffleArray(arr) {
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export async function listPendingDriveVideos(drive, queueFolderId, maxResults = Infinity, randomize = false) {
   const pending = [];
+  const scanLimit = randomize ? Infinity : maxResults;
 
   async function walk(folderId, pathPrefix) {
-    if (pending.length >= maxResults) return;
+    if (pending.length >= scanLimit) return;
     const children = await listFolderChildren(drive, folderId);
     children.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -121,19 +130,43 @@ export async function listPendingDriveVideos(drive, queueFolderId, maxResults = 
           folderTopic: pathPrefix || 'General Shorts',
           relativePath: pathPrefix ? `${pathPrefix}/${item.name}` : item.name,
         });
-        if (pending.length >= maxResults) return;
+        if (pending.length >= scanLimit) return;
       }
     }
 
     for (const sub of subfolders) {
-      if (pending.length >= maxResults) return;
+      if (pending.length >= scanLimit) return;
       const nextPrefix = pathPrefix ? `${pathPrefix}/${sub.name}` : sub.name;
       await walk(sub.id, nextPrefix);
     }
   }
 
   await walk(queueFolderId, '');
-  return pending;
+
+  if (!randomize || pending.length <= 1) {
+    return pending.slice(0, maxResults);
+  }
+
+  // Group by folder, shuffle each folder & folder order, then round-robin pick across folders
+  const byFolder = new Map();
+  for (const item of pending) {
+    const list = byFolder.get(item.folderTopic) || [];
+    list.push(item);
+    byFolder.set(item.folderTopic, list);
+  }
+  const buckets = shuffleArray(Array.from(byFolder.values())).map((list) => shuffleArray(list));
+  const mixed = [];
+  let added = true;
+  while (added && mixed.length < maxResults) {
+    added = false;
+    for (const bucket of buckets) {
+      if (bucket.length > 0 && mixed.length < maxResults) {
+        mixed.push(bucket.pop());
+        added = true;
+      }
+    }
+  }
+  return mixed;
 }
 
 export async function readDriveHistory(drive, uploadedFolderId) {
