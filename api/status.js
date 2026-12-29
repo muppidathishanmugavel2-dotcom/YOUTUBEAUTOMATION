@@ -1,3 +1,4 @@
+import { google } from 'googleapis';
 import { formatGoogleAuthError, getAuthClientFromEnvOrFile } from '../src/google-auth.mjs';
 import {
   getDriveClient,
@@ -15,11 +16,25 @@ export default async function handler(req, res) {
   try {
     const auth = getAuthClientFromEnvOrFile();
     const drive = getDriveClient(auth);
+    const youtube = google.youtube({ version: 'v3', auth });
     const { queueFolderId, uploadedFolderId } = await getDriveFolders(drive);
-    const [{ entries: history }, pending] = await Promise.all([
+    const [{ entries: history }, pending, channelRes] = await Promise.all([
       readDriveHistory(drive, uploadedFolderId),
       listPendingDriveVideos(drive, queueFolderId),
+      youtube.channels.list({ part: ['snippet', 'statistics'], mine: true }).catch(() => null),
     ]);
+
+    const ch = channelRes?.data?.items?.[0];
+    const channelStats = ch
+      ? {
+          title: ch.snippet?.title || '',
+          subscribers: ch.statistics?.hiddenSubscriberCount
+            ? null
+            : Number(ch.statistics?.subscriberCount || 0),
+          views: Number(ch.statistics?.viewCount || 0),
+          videos: Number(ch.statistics?.videoCount || 0),
+        }
+      : null;
 
     const folders = {};
     for (const item of pending) {
@@ -44,6 +59,7 @@ export default async function handler(req, res) {
       pendingCount: pending.length,
       uploadedCount: history.length,
       nextScheduleSlot: getNextScheduleSlot(history, Number(process.env.VIDEOS_PER_DAY || 5), false),
+      channelStats,
       geminiUsage: {
         todayRequests: todayCalls,
         dailyFreeLimitHint: 250,

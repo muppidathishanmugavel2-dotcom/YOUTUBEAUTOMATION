@@ -137,6 +137,16 @@
         <div class="stat-val" id="nextSlot" style="font-size:1.15rem;margin-top:12px;">—</div>
       </div>
       <div class="card">
+        <div class="stat-label">Subscribers</div>
+        <div class="stat-val" id="channelSubs">—</div>
+        <div class="sub" id="channelTitle" style="margin-top:4px;font-size:0.78rem;">YouTube Channel</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Total Channel Views</div>
+        <div class="stat-val" id="channelViews">—</div>
+        <div class="sub" id="channelVideos" style="margin-top:4px;font-size:0.78rem;"></div>
+      </div>
+      <div class="card">
         <div class="stat-label">Gemini AI Usage (Today)</div>
         <div class="stat-val" id="geminiUsage" style="font-size:1.15rem;margin-top:12px;">—</div>
         <div class="sub" style="margin-top:4px;font-size:0.78rem;">
@@ -182,6 +192,10 @@
     const pendingEl = document.getElementById('pendingCount');
     const uploadedEl = document.getElementById('uploadedCount');
     const nextSlotEl = document.getElementById('nextSlot');
+    const channelSubsEl = document.getElementById('channelSubs');
+    const channelTitleEl = document.getElementById('channelTitle');
+    const channelViewsEl = document.getElementById('channelViews');
+    const channelVideosEl = document.getElementById('channelVideos');
     const geminiUsageEl = document.getElementById('geminiUsage');
     const statusMsg = document.getElementById('statusMsg');
     const foldersWrap = document.getElementById('foldersWrap');
@@ -210,6 +224,15 @@
         pendingEl.textContent = data.pendingCount;
         uploadedEl.textContent = data.uploadedCount;
         nextSlotEl.textContent = formatIst(data.nextScheduleSlot);
+        if (data.channelStats) {
+          channelSubsEl.textContent =
+            data.channelStats.subscribers === null
+              ? 'Hidden'
+              : Number(data.channelStats.subscribers || 0).toLocaleString('en-IN');
+          channelTitleEl.textContent = data.channelStats.title || 'YouTube Channel';
+          channelViewsEl.textContent = Number(data.channelStats.views || 0).toLocaleString('en-IN');
+          channelVideosEl.textContent = `${Number(data.channelStats.videos || 0).toLocaleString('en-IN')} live videos`;
+        }
         if (data.geminiUsage) {
           const used = data.geminiUsage.todayRequests || 0;
           const limit = data.geminiUsage.dailyFreeLimitHint || 250;
