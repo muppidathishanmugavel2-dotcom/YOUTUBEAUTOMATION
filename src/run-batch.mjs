@@ -120,6 +120,7 @@ for (const item of pending) {
           filePath: uploadPath,
           seo,
           publishAt: scheduledFor,
+          index,
         });
 
         const playlistInfo = await assignVideoToTopicPlaylist(

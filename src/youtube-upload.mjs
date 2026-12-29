@@ -2,6 +2,36 @@ import fs from 'node:fs';
 import { google } from 'googleapis';
 import { cleanTopicName } from './gemini-seo.mjs';
 
+const DEFAULT_LOCATIONS = [
+  { label: 'Mumbai, India', latitude: 19.076, longitude: 72.8777 },
+  { label: 'New York, USA', latitude: 40.7128, longitude: -74.006 },
+  { label: 'Chennai, India', latitude: 13.0827, longitude: 80.2707 },
+  { label: 'London, UK', latitude: 51.5072, longitude: -0.1276 },
+  { label: 'Bengaluru, India', latitude: 12.9716, longitude: 77.5946 },
+  { label: 'Dubai, UAE', latitude: 25.2048, longitude: 55.2708 },
+  { label: 'New Delhi, India', latitude: 28.6139, longitude: 77.209 },
+  { label: 'Singapore', latitude: 1.3521, longitude: 103.8198 },
+  { label: 'Hyderabad, India', latitude: 17.385, longitude: 78.4867 },
+  { label: 'Toronto, Canada', latitude: 43.6532, longitude: -79.3832 },
+  { label: 'Kolkata, India', latitude: 22.5726, longitude: 88.3639 },
+  { label: 'Sydney, Australia', latitude: -33.8688, longitude: 151.2093 },
+];
+
+function pickUploadLocation(index = 0) {
+  const custom = process.env.YOUTUBE_LOCATION?.trim();
+  if (custom) {
+    const lat = Number(process.env.YOUTUBE_LAT);
+    const lng = Number(process.env.YOUTUBE_LNG);
+    return {
+      label: custom,
+      latitude: Number.isFinite(lat) ? lat : null,
+      longitude: Number.isFinite(lng) ? lng : null,
+    };
+  }
+  const idx = Math.abs(Number(index) || 0) % DEFAULT_LOCATIONS.length;
+  return DEFAULT_LOCATIONS[idx];
+}
+
 export async function assignVideoToTopicPlaylist(auth, videoId, folderTopic, playlistCache = new Map()) {
   const title = cleanTopicName(folderTopic).slice(0, 150);
   const key = title.toLowerCase();
@@ -60,7 +90,7 @@ export async function assignVideoToTopicPlaylist(auth, videoId, folderTopic, pla
   return null;
 }
 
-export async function uploadScheduledShort(auth, { filePath, seo, publishAt }) {
+export async function uploadScheduledShort(auth, { filePath, seo, publishAt, index = 0 }) {
   const youtube = google.youtube({ version: 'v3', auth });
 
   const publishDate = new Date(publishAt);
@@ -69,7 +99,8 @@ export async function uploadScheduledShort(auth, { filePath, seo, publishAt }) {
   }
 
   const hasLocalizations = seo.localizations && Object.keys(seo.localizations).length > 0;
-  const parts = ['snippet', 'status'];
+  const loc = pickUploadLocation(index);
+  const parts = ['snippet', 'status', 'recordingDetails'];
   if (hasLocalizations) parts.push('localizations');
 
   const requestBody = {
@@ -85,6 +116,12 @@ export async function uploadScheduledShort(auth, { filePath, seo, publishAt }) {
       privacyStatus: 'private',
       publishAt: publishDate.toISOString(),
       selfDeclaredMadeForKids: false,
+    },
+    recordingDetails: {
+      locationDescription: loc.label,
+      ...(loc.latitude != null && loc.longitude != null
+        ? { location: { latitude: loc.latitude, longitude: loc.longitude } }
+        : {}),
     },
   };
 
@@ -107,6 +144,7 @@ export async function uploadScheduledShort(auth, { filePath, seo, publishAt }) {
     studioUrl: `https://studio.youtube.com/video/${videoId}/edit`,
     title: res.data.snippet?.title || seo.title,
     publishAt: res.data.status?.publishAt || publishDate.toISOString(),
+    location: loc.label,
     languages: hasLocalizations ? Object.keys(seo.localizations) : [],
   };
 }

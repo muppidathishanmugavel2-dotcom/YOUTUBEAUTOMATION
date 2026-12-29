@@ -39,11 +39,22 @@ function buildFallbackMetadata(fileName, folderTopic, index) {
     `Stop Scrolling & Hear This ${cleanFolder} Advice #shorts`,
   ];
   const title = hooks[(index - 1) % hooks.length].slice(0, 85);
-  const description = `${cleanFolder} — watch till the end! Follow for daily high-impact Shorts.\n\n#shorts #${topicTag} #mindset #trending #viral`;
+  const description = `${cleanFolder} — watch till the end! Follow for daily high-impact Shorts.\n\n#shorts #youtubeshorts #viralshorts #trending #${topicTag} #mindset #growth`;
   return {
     title,
     description,
-    tags: ['shorts', 'youtube shorts', 'viral shorts', 'trending', cleanFolder.toLowerCase(), topicTag],
+    tags: [
+      'shorts',
+      'youtube shorts',
+      'viral shorts',
+      'trending shorts',
+      'trending',
+      cleanFolder.toLowerCase(),
+      topicTag,
+      'motivation',
+      'mindset',
+      'daily inspiration',
+    ],
     category: '22',
     defaultLanguage: 'en',
     localizations: {},
