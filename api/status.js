@@ -45,13 +45,45 @@ export default async function handler(req, res) {
     const todayIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
     let todayCalls = 0;
     let totalTokens = 0;
+    const recentVideoIds = [];
     for (const item of history) {
       if (item.geminiTokens) totalTokens += Number(item.geminiTokens) || 0;
       if (item.uploadedAt) {
         const dIst = new Date(new Date(item.uploadedAt).getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
         if (dIst === todayIst) todayCalls += 1;
       }
+      const m = String(item.youtubeUrl || '').match(/\/shorts\/([a-zA-Z0-9_-]{6,})|[?&]v=([a-zA-Z0-9_-]{6,})/);
+      if (m) recentVideoIds.push(m[1] || m[2]);
     }
+
+    // Check up to 50 most recent uploaded videos for copyright rejections / region blocks (1 quota unit)
+    const restrictedVideos = [];
+    const idsToCheck = recentVideoIds.slice(-50);
+    if (idsToCheck.length > 0) {
+      try {
+        const vCheck = await youtube.videos.list({
+          part: ['snippet', 'status', 'contentDetails'],
+          id: idsToCheck,
+        });
+        for (const v of vCheck.data.items || []) {
+          const rejected = v.status?.uploadStatus === 'rejected';
+          const blocked = v.contentDetails?.regionRestriction?.blocked || [];
+          if (rejected || blocked.length > 0) {
+            restrictedVideos.push({
+              videoId: v.id,
+              title: v.snippet?.title || v.id,
+              reason: rejected ? `Rejected (${v.status?.rejectionReason || 'copyright'})` : `Blocked in ${blocked.length} region(s)`,
+              studioUrl: `https://studio.youtube.com/video/${v.id}/copyright`,
+            });
+          }
+        }
+      } catch {
+        // Ignore transient check errors
+      }
+    }
+
+    const ytUnitsUsedToday = todayCalls * 1700;
+    const channelId = ch?.id || '';
 
     return res.status(200).json({
       queueFolderId,
@@ -60,6 +92,20 @@ export default async function handler(req, res) {
       uploadedCount: history.length,
       nextScheduleSlot: getNextScheduleSlot(history, Number(process.env.VIDEOS_PER_DAY || 5), false),
       channelStats,
+      youtubeQuota: {
+        usedToday: ytUnitsUsedToday,
+        dailyLimit: 10000,
+        remainingEst: Math.max(0, 10000 - ytUnitsUsedToday),
+        quotaUrl: 'https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas',
+      },
+      copyrightSummary: {
+        checkedCount: idsToCheck.length,
+        restrictedCount: restrictedVideos.length,
+        restrictedVideos,
+        studioCopyrightUrl: channelId
+          ? `https://studio.youtube.com/channel/${channelId}/videos/short`
+          : 'https://studio.youtube.com/',
+      },
       geminiUsage: {
         todayRequests: todayCalls,
         dailyFreeLimitHint: 250,

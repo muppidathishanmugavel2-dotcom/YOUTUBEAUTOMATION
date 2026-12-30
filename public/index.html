@@ -189,6 +189,20 @@
           <a href="https://aistudio.google.com/usage" target="_blank" rel="noopener">Check Live Quota ↗</a>
         </div>
       </div>
+      <div class="card">
+        <div class="stat-label">YouTube API Quota (Today)</div>
+        <div class="stat-val" id="ytQuota" style="font-size:1.15rem;margin-top:12px;">—</div>
+        <div class="sub" style="margin-top:4px;font-size:0.78rem;">
+          <a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas" target="_blank" rel="noopener">Google Cloud Quotas ↗</a>
+        </div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Restricted / Copyright</div>
+        <div class="stat-val" id="restrictedCount" style="font-size:1.15rem;margin-top:12px;">—</div>
+        <div class="sub" id="restrictedLinks" style="margin-top:4px;font-size:0.78rem;">
+          <a id="studioCopyrightLink" href="https://studio.youtube.com/" target="_blank" rel="noopener">Open YouTube Studio ↗</a>
+        </div>
+      </div>
     </div>
 
     <div class="card" style="margin-bottom:20px;">
@@ -277,6 +291,9 @@
     const channelViewsEl = document.getElementById('channelViews');
     const channelVideosEl = document.getElementById('channelVideos');
     const geminiUsageEl = document.getElementById('geminiUsage');
+    const ytQuotaEl = document.getElementById('ytQuota');
+    const restrictedCountEl = document.getElementById('restrictedCount');
+    const restrictedLinksEl = document.getElementById('restrictedLinks');
     const statusMsg = document.getElementById('statusMsg');
     const foldersWrap = document.getElementById('foldersWrap');
     const historyBody = document.getElementById('historyBody');
@@ -318,6 +335,18 @@
           const limit = data.geminiUsage.dailyFreeLimitHint || 250;
           const tok = data.geminiUsage.trackedTokens ? ` (${data.geminiUsage.trackedTokens.toLocaleString()} tok)` : '';
           geminiUsageEl.textContent = `${used} / ~${limit} reqs${tok}`;
+        }
+        if (data.youtubeQuota) {
+          ytQuotaEl.textContent = `${Number(data.youtubeQuota.usedToday || 0).toLocaleString()} / 10,000`;
+        }
+        if (data.copyrightSummary) {
+          const rc = data.copyrightSummary.restrictedCount || 0;
+          restrictedCountEl.textContent = `${rc} flagged (of ${data.copyrightSummary.checkedCount})`;
+          const baseLink = `<a href="${data.copyrightSummary.studioCopyrightUrl}" target="_blank" rel="noopener">YouTube Studio ↗</a>`;
+          const itemLinks = (data.copyrightSummary.restrictedVideos || [])
+            .map((v) => `<div><a href="${v.studioUrl}" target="_blank" rel="noopener">${v.title.slice(0, 28)}… (${v.reason}) ↗</a></div>`)
+            .join('');
+          restrictedLinksEl.innerHTML = baseLink + itemLinks;
         }
         driveLinkWrap.innerHTML = `<a href="${data.queueFolderUrl}" target="_blank" rel="noopener">Open Drive Queue Folder ↗</a>`;
 
