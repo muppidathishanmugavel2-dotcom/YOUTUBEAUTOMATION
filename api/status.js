@@ -111,6 +111,7 @@ export default async function handler(req, res) {
         dailyFreeLimitHint: 250,
         trackedTokens: totalTokens,
         quotaUrl: 'https://aistudio.google.com/usage',
+        groqUsageUrl: 'https://console.groq.com/settings/usage',
       },
       folders,
       recentHistory: upcoming,
