@@ -120,7 +120,9 @@ export async function applyLogoWatermark(inputPath, outputPath, logoPath) {
         '-i',
         logoPath,
         '-filter_complex',
-        '[1:v]scale=110:-1,format=rgba,colorchannelmixer=aa=0.88[wm];[0:v][wm]overlay=W-w-28:28',
+        '[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2[base];' +
+          '[1:v]scale=120:-1,format=rgba,colorchannelmixer=aa=0.90[wm];' +
+          '[base][wm]overlay=W-w-28:115',
         '-c:v',
         'libx264',
         '-preset',
@@ -129,13 +131,15 @@ export async function applyLogoWatermark(inputPath, outputPath, logoPath) {
         '22',
         '-c:a',
         'copy',
+        '-movflags',
+        '+faststart',
         outputPath,
       ],
       { timeout: 120000 }
     );
     return fs.existsSync(outputPath) ? outputPath : inputPath;
   } catch (err) {
-    console.warn('Logo watermark skipped (ffmpeg unavailable or failed):', err.message);
+    console.warn('Logo watermark skipped (ffmpeg unavailable or failed):', err.stderr || err.message);
     return inputPath;
   }
 }
