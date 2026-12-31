@@ -185,7 +185,10 @@ export async function swapRoyaltyFreeAudio(inputPath, outputPath, musicDir) {
 }
 
 export async function applyLogoWatermark(inputPath, outputPath, logoPath) {
-  if (!logoPath || !fs.existsSync(logoPath)) return inputPath;
+  if (!logoPath || !fs.existsSync(logoPath)) {
+    console.warn('Logo watermark skipped: logo file missing at', logoPath);
+    return inputPath;
+  }
   try {
     await execFileAsync(
       'ffmpeg',
@@ -197,8 +200,12 @@ export async function applyLogoWatermark(inputPath, outputPath, logoPath) {
         logoPath,
         '-filter_complex',
         '[0:v]scale=trunc(iw/2)*2:trunc(ih/2)*2[base];' +
-          '[1:v]scale=120:-1,format=rgba,colorchannelmixer=aa=0.90[wm];' +
-          '[base][wm]overlay=W-w-28:115',
+          '[1:v]scale=150:-1,format=rgba[wm];' +
+          '[base][wm]overlay=W-w-24:120[out]',
+        '-map',
+        '[out]',
+        '-map',
+        '0:a?',
         '-c:v',
         'libx264',
         '-preset',
@@ -206,7 +213,9 @@ export async function applyLogoWatermark(inputPath, outputPath, logoPath) {
         '-crf',
         '22',
         '-c:a',
-        'copy',
+        'aac',
+        '-b:a',
+        '128k',
         '-movflags',
         '+faststart',
         outputPath,
@@ -215,7 +224,7 @@ export async function applyLogoWatermark(inputPath, outputPath, logoPath) {
     );
     return fs.existsSync(outputPath) ? outputPath : inputPath;
   } catch (err) {
-    console.warn('Logo watermark skipped (ffmpeg unavailable or failed):', err.stderr || err.message);
+    console.error('Logo watermark failed:', err.stderr || err.message);
     return inputPath;
   }
 }
