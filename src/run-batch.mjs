@@ -14,10 +14,20 @@ import {
   uploadClipToDriveQueue,
 } from './drive-queue.mjs';
 import { generateGlobalShortsSeo } from './gemini-seo.mjs';
-import { applyLogoWatermark, generateBrandedThumbnail, splitLongVideoIntoShorts } from './video-processor.mjs';
+import {
+  applyLogoWatermark,
+  generateBrandedThumbnail,
+  splitLongVideoIntoShorts,
+  swapRoyaltyFreeAudio,
+} from './video-processor.mjs';
 import { assignVideoToTopicPlaylist, setVideoThumbnail, uploadScheduledShort } from './youtube-upload.mjs';
 
 const logoPath = path.join(process.cwd(), 'logo', 'logo.png');
+const musicDir = path.join(process.cwd(), 'music');
+const audioSwapFolders = (process.env.AUDIO_SWAP_FOLDERS || '184')
+  .split(',')
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
 const dryRun = process.env.DRY_RUN === 'true';
 const batchSize = Math.max(1, Number(process.env.BATCH_SIZE || 5));
 const videosPerDay = Math.max(1, Number(process.env.VIDEOS_PER_DAY || 5));
@@ -98,9 +108,10 @@ for (const item of pending) {
       const clip = workItems[c];
       const index = history.length + 1;
       const scheduledFor = getNextScheduleSlot(history, videosPerDay, true);
+      const audioSwappedFile = path.join(os.tmpdir(), `swapped_${stamp}_${c}.mp4`);
       const brandedFile = path.join(os.tmpdir(), `branded_${stamp}_${c}.mp4`);
       const thumbFile = path.join(os.tmpdir(), `thumb_${stamp}_${c}.jpg`);
-      tempFilesToClean.push(brandedFile, thumbFile);
+      tempFilesToClean.push(audioSwappedFile, brandedFile, thumbFile);
 
       try {
         console.log(`[${index}] Generating global SEO + 8-language translations via Gemini (${clip.name})...`);
@@ -112,7 +123,19 @@ for (const item of pending) {
           index,
         });
 
-        const uploadPath = await applyLogoWatermark(clip.filePath, brandedFile, logoPath);
+        let workingClipPath = clip.filePath;
+        const shouldSwapAudio = audioSwapFolders.some((f) =>
+          String(item.folderTopic || '').toLowerCase().includes(f)
+        );
+        if (shouldSwapAudio) {
+          const swapped = await swapRoyaltyFreeAudio(workingClipPath, audioSwappedFile, musicDir);
+          if (swapped) {
+            workingClipPath = swapped.filePath;
+            console.log(`[${index}] Replaced copyrighted audio with royalty-free track (${swapped.track}).`);
+          }
+        }
+
+        const uploadPath = await applyLogoWatermark(workingClipPath, brandedFile, logoPath);
         if (uploadPath === brandedFile) {
           console.log(`[${index}] Applied channel logo watermark.`);
         }

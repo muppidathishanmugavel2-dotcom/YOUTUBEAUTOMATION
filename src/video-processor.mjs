@@ -108,6 +108,82 @@ export async function splitLongVideoIntoShorts(inputPath, outDir, originalName) 
   return clips;
 }
 
+export async function swapRoyaltyFreeAudio(inputPath, outputPath, musicDir) {
+  const tracks = fs.existsSync(musicDir)
+    ? fs.readdirSync(musicDir).filter((f) => /\.(mp3|wav|m4a|aac|ogg)$/i.test(f))
+    : [];
+
+  try {
+    if (tracks.length > 0) {
+      const picked = tracks[Math.floor(Math.random() * tracks.length)];
+      const trackPath = path.join(musicDir, picked);
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-i',
+          inputPath,
+          '-stream_loop',
+          '-1',
+          '-i',
+          trackPath,
+          '-map',
+          '0:v:0',
+          '-map',
+          '1:a:0',
+          '-c:v',
+          'copy',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-shortest',
+          '-movflags',
+          '+faststart',
+          outputPath,
+        ],
+        { timeout: 120000 }
+      );
+      return fs.existsSync(outputPath) ? { filePath: outputPath, track: picked } : null;
+    }
+
+    // Fallback if music/ has no tracks yet: replace copyrighted audio with a soft copyright-free ambient chord
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        inputPath,
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=220:sample_rate=44100',
+        '-filter_complex',
+        '[1:a]volume=0.04[bg]',
+        '-map',
+        '0:v:0',
+        '-map',
+        '[bg]',
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '96k',
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        outputPath,
+      ],
+      { timeout: 120000 }
+    );
+    return fs.existsSync(outputPath) ? { filePath: outputPath, track: 'ambient_fallback' } : null;
+  } catch (err) {
+    console.warn('Audio swap skipped (ffmpeg failed):', err.stderr || err.message);
+    return null;
+  }
+}
+
 export async function applyLogoWatermark(inputPath, outputPath, logoPath) {
   if (!logoPath || !fs.existsSync(logoPath)) return inputPath;
   try {
